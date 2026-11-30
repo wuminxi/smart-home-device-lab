@@ -498,9 +498,19 @@ void MonitorWindow::refreshDetail(const DeviceRow& row)
     const bool adjustable = spec && spec->adjustable;
 
     m_valueSlider->setEnabled(adjustable);
+    m_valueSlider->setVisible(adjustable);
+    m_sliderLabel->setVisible(adjustable);
     m_onBtn->setEnabled(switchable);
     m_offBtn->setEnabled(switchable);
     m_readBtn->setEnabled(true);
+
+    // 按钮文案跟着设备走：灯具才说"开灯/关灯"，洗衣机、咖啡机这些是"开机/关机"；
+    // 窗帘、晾衣架、传感器这类没有开关量的设备干脆不显示这两个按钮。
+    const bool isLight = row.devType == QLatin1String("light");
+    m_onBtn->setText(isLight ? QStringLiteral("开灯") : QStringLiteral("开机"));
+    m_offBtn->setText(isLight ? QStringLiteral("关灯") : QStringLiteral("关机"));
+    m_onBtn->setVisible(switchable);
+    m_offBtn->setVisible(switchable);
 
     if (adjustable) {
         m_valueSlider->setRange(int(spec->min), int(spec->max));
