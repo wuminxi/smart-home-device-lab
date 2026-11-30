@@ -103,6 +103,7 @@ private:
     QLabel* m_lblValue = nullptr;
     QLabel* m_lblAck = nullptr;
     QLabel* m_sliderLabel = nullptr;
+    QWidget* m_adjustBox = nullptr;
     QSlider* m_valueSlider = nullptr;
     QPushButton* m_onBtn = nullptr;
     QPushButton* m_offBtn = nullptr;

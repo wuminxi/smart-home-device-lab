@@ -151,7 +151,10 @@ void MonitorWindow::buildUi()
     infoBox->addRow(QStringLiteral("当前值"), m_lblValue);
     detailLayout->addLayout(infoBox);
 
-    auto* sliderRow = new QHBoxLayout;
+    // 只有可调设备才显示这一行；传感器、门锁这类没有连续量，整行收起来
+    m_adjustBox = new QWidget;
+    auto* sliderRow = new QHBoxLayout(m_adjustBox);
+    sliderRow->setContentsMargins(0, 0, 0, 0);
     sliderRow->addWidget(new QLabel(QStringLiteral("调节")));
     m_valueSlider = new QSlider(Qt::Horizontal);
     m_valueSlider->setRange(0, 100);
@@ -160,7 +163,8 @@ void MonitorWindow::buildUi()
     m_sliderLabel = new QLabel(QStringLiteral("50"));
     m_sliderLabel->setMinimumWidth(40);
     sliderRow->addWidget(m_sliderLabel);
-    detailLayout->addLayout(sliderRow);
+    detailLayout->addWidget(m_adjustBox);
+    m_adjustBox->setVisible(false);
 
     auto* btnRow = new QHBoxLayout;
     m_onBtn = new QPushButton(QStringLiteral("开灯"));
@@ -171,6 +175,8 @@ void MonitorWindow::buildUi()
     btnRow->addWidget(m_readBtn);
     btnRow->addStretch(1);
     detailLayout->addLayout(btnRow);
+    m_onBtn->setVisible(false);
+    m_offBtn->setVisible(false);
 
     m_lblAck = new QLabel(QStringLiteral("命令结果：-"));
     m_lblAck->setWordWrap(true);
@@ -460,6 +466,16 @@ void MonitorWindow::onDeviceSelectionChanged()
     const QString id = selectedDeviceId();
     if (id.isEmpty()) {
         m_detailHasDevice = false;
+        // 没选中设备时右侧不该留着上一台设备的滑块和按钮
+        m_lblId->setText(QStringLiteral("-"));
+        m_lblType->setText(QStringLiteral("-"));
+        m_lblOnline->setText(QStringLiteral("-"));
+        m_lblLast->setText(QStringLiteral("-"));
+        m_lblValue->setText(QStringLiteral("-"));
+        if (m_adjustBox)
+            m_adjustBox->setVisible(false);
+        m_onBtn->setVisible(false);
+        m_offBtn->setVisible(false);
         return;
     }
     const DeviceRow* row = m_deviceModel->rowAt(m_deviceModel->rowOf(id));
@@ -498,8 +514,8 @@ void MonitorWindow::refreshDetail(const DeviceRow& row)
     const bool adjustable = spec && spec->adjustable;
 
     m_valueSlider->setEnabled(adjustable);
-    m_valueSlider->setVisible(adjustable);
-    m_sliderLabel->setVisible(adjustable);
+    if (m_adjustBox)
+        m_adjustBox->setVisible(adjustable);
     m_onBtn->setEnabled(switchable);
     m_offBtn->setEnabled(switchable);
     m_readBtn->setEnabled(true);
