@@ -52,17 +52,24 @@ class Client:
 def main():
     ok = True
     c = Client()
-    first = c.read(1.5)
+    first = c.read(3.0)
     types = sorted({m["type"] for m in first})
+    regs = [m for m in first if m["type"] == "register"]
+    dev_types = sorted({m["payload"]["dev_type"] for m in regs})
     print(f"[1] 连接后收到 {len(first)} 条报文，类型：{types}")
+    print(f"    注册 {len(regs)} 台，设备类型：{dev_types}")
     if "register" not in types:
         print("    FAIL: 未收到 register")
         ok = False
     if "telemetry" not in types:
         print("    FAIL: 未收到 telemetry")
         ok = False
+    if len(regs) != 8:
+        print(f"    FAIL: 期望 8 台示例设备，实际 {len(regs)} 台")
+        ok = False
 
-    c.send_cmd("light-01", "set_brightness", {"value": 88}, 101)
+    # 用 light-02 校验"设了就准"：它是固定值规则，不会被随机抖动掩盖。
+    c.send_cmd("light-02", "set_brightness", {"value": 88}, 101)
     resp = c.read(1.5)
     ack = [m for m in resp if m["type"] == "ack" and m["seq"] == 101]
     print(f"[2] 下发 set_brightness(88)，收到应答 {len(ack)} 条")
@@ -93,6 +100,26 @@ def main():
     print(f"[4] 向不存在的设备下发命令，返回 code={code}（期望 6 设备不存在）")
     if code != 6:
         ok = False
+
+    # [5] 新增的空调/风扇/门锁/插座各下发一条对应命令
+    cases = [
+        ("aircon-01", "set_temperature", {"value": 29}, 104, "target_temp", 29, 29),
+        ("fan-01", "set_speed", {"value": 40}, 105, "speed", 30, 50),
+        ("lock-01", "set_lock", {"locked": 0}, 106, "locked", 0, 0),
+        ("plug-01", "switch", {"on": 0}, 107, "watt", 0, 0),
+    ]
+    for dev, cmd, params, seq, key, lo, hi in cases:
+        c.send_cmd(dev, cmd, params, seq)
+        ack = [m for m in c.read(1.0) if m["type"] == "ack" and m["seq"] == seq]
+        if not ack:
+            print(f"[5] {dev} {cmd}：没有 ack")
+            ok = False
+            continue
+        code = int(ack[0]["payload"].get("code"))
+        value = ack[0]["payload"].get("state", {}).get(key)
+        good = code == 0 and value is not None and lo <= value <= hi
+        print(f"[5] {'OK  ' if good else 'FAIL'} {dev} {cmd} -> code={code} {key}={value}")
+        ok = ok and good
 
     c.close()
     print("\n=== 冒烟测试", "通过" if ok else "失败", "===")
