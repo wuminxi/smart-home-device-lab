@@ -56,6 +56,22 @@ void ChartWidget::resetFor(const QString& deviceId, const QString& devType)
         m_axisY->setRange(5, 45);
         m_axisY->setLabelFormat(QStringLiteral("%.1f"));
         m_chart->setTitle(QStringLiteral("%1 · 温度 ℃").arg(deviceId));
+    } else if (devType == QLatin1String("aircon")) {
+        m_axisY->setRange(16, 30);
+        m_axisY->setLabelFormat(QStringLiteral("%.0f"));
+        m_chart->setTitle(QStringLiteral("%1 · 设定温度 ℃").arg(deviceId));
+    } else if (devType == QLatin1String("plug")) {
+        m_axisY->setRange(0, 3000);
+        m_axisY->setLabelFormat(QStringLiteral("%.0f"));
+        m_chart->setTitle(QStringLiteral("%1 · 功率 W").arg(deviceId));
+    } else if (devType == QLatin1String("lock")) {
+        m_axisY->setRange(0, 100);
+        m_axisY->setLabelFormat(QStringLiteral("%.0f"));
+        m_chart->setTitle(QStringLiteral("%1 · 电量 %").arg(deviceId));
+    } else if (devType == QLatin1String("fan")) {
+        m_axisY->setRange(0, 100);
+        m_axisY->setLabelFormat(QStringLiteral("%.0f"));
+        m_chart->setTitle(QStringLiteral("%1 · 风速 %").arg(deviceId));
     } else if (devType == QLatin1String("curtain")) {
         m_axisY->setRange(0, 100);
         m_axisY->setLabelFormat(QStringLiteral("%.0f"));

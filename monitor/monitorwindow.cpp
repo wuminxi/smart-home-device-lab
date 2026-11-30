@@ -494,20 +494,32 @@ void MonitorWindow::refreshDetail(const DeviceRow& row)
 
     const bool isLight = row.devType == QLatin1String("light");
     const bool isCurtain = row.devType == QLatin1String("curtain");
+    const bool isAircon = row.devType == QLatin1String("aircon");
+    const bool isFan = row.devType == QLatin1String("fan");
+    const bool canSwitch = isLight || isAircon || isFan
+                           || row.devType == QLatin1String("plug");
+    const bool canSlide = isLight || isCurtain || isAircon || isFan;
 
-    m_valueSlider->setEnabled(isLight || isCurtain);
-    m_onBtn->setEnabled(isLight);
-    m_offBtn->setEnabled(isLight);
+    m_valueSlider->setEnabled(canSlide);
+    m_onBtn->setEnabled(canSwitch);
+    m_offBtn->setEnabled(canSwitch);
     m_readBtn->setEnabled(true);
 
+    // 不同设备量程不同：空调是 16~30℃，其余是 0~100%。
+    m_valueSlider->setRange(isAircon ? 16 : 0, isAircon ? 30 : 100);
     if (isLight)
         m_valueSlider->setValue(row.state.value(QStringLiteral("brightness")).toInt());
     else if (isCurtain)
         m_valueSlider->setValue(row.state.value(QStringLiteral("position")).toInt());
+    else if (isAircon)
+        m_valueSlider->setValue(row.state.value(QStringLiteral("target_temp")).toInt());
+    else if (isFan)
+        m_valueSlider->setValue(row.state.value(QStringLiteral("speed")).toInt());
     else
         m_valueSlider->setValue(0);
 
-    m_sliderLabel->setText(QString::number(m_valueSlider->value()));
+    m_sliderLabel->setText(isAircon ? QStringLiteral("%1℃").arg(m_valueSlider->value())
+                                    : QString::number(m_valueSlider->value()));
 
     m_loadingDetail = false;
 }
@@ -516,7 +528,10 @@ void MonitorWindow::onSliderValueChanged(int value)
 {
     if (m_loadingDetail)
         return;
-    m_sliderLabel->setText(QString::number(value));
+    const QString id = selectedDeviceId();
+    const DeviceRow* row = id.isEmpty() ? nullptr : m_deviceModel->rowAt(m_deviceModel->rowOf(id));
+    const bool isAircon = row && row->devType == QLatin1String("aircon");
+    m_sliderLabel->setText(isAircon ? QStringLiteral("%1℃").arg(value) : QString::number(value));
 }
 
 void MonitorWindow::onSliderReleased()
@@ -528,13 +543,15 @@ void MonitorWindow::onSliderReleased()
     if (!row)
         return;
 
-    if (row->devType == QLatin1String("light")) {
-        sendControl(id, QStringLiteral("set_brightness"),
-                    QJsonObject{{QStringLiteral("value"), m_valueSlider->value()}});
-    } else if (row->devType == QLatin1String("curtain")) {
-        sendControl(id, QStringLiteral("set_position"),
-                    QJsonObject{{QStringLiteral("value"), m_valueSlider->value()}});
-    }
+    const QJsonObject params{{QStringLiteral("value"), m_valueSlider->value()}};
+    if (row->devType == QLatin1String("light"))
+        sendControl(id, QStringLiteral("set_brightness"), params);
+    else if (row->devType == QLatin1String("curtain"))
+        sendControl(id, QStringLiteral("set_position"), params);
+    else if (row->devType == QLatin1String("aircon"))
+        sendControl(id, QStringLiteral("set_temperature"), params);
+    else if (row->devType == QLatin1String("fan"))
+        sendControl(id, QStringLiteral("set_speed"), params);
 }
 
 void MonitorWindow::onSwitchOn()

@@ -201,14 +201,6 @@ int DeviceTableModel::onlineCount() const
 
 QString DeviceTableModel::formatState(const QString& devType, const QJsonObject& state)
 {
-    if (devType == QLatin1String("light")) {
-        if (state.value(QStringLiteral("power")).toInt() == 0)
-            return QStringLiteral("关闭");
-        return QStringLiteral("开 · 亮度 %1%").arg(state.value(QStringLiteral("brightness")).toInt());
-    }
-    if (devType == QLatin1String("curtain"))
-        return QStringLiteral("开度 %1%").arg(state.value(QStringLiteral("position")).toInt());
-    return QStringLiteral("%1℃ / 湿度 %2%")
-        .arg(state.value(QStringLiteral("temperature")).toDouble(), 0, 'f', 1)
-        .arg(state.value(QStringLiteral("humidity")).toInt());
+    // 摘要口径统一由协议层提供，模拟器表格与监控端列表不会各说各话。
+    return sh::stateSummary(devType, state);
 }
