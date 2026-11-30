@@ -36,7 +36,8 @@ SmartHomeDeviceLab/
 
 ## 支持的设备类型
 
-一共七类，都可以在模拟器界面里现场新增、改上报周期与数据规则：
+一共十九类，全部由 `common/devicespec.cpp` 的设备规格表描述（名称、指标、量程、命令都在表里，加新类型只改一张表），
+都可以在模拟器界面里现场新增、改上报周期与数据规则：
 
 | 类型 | 代码标识 | 上报指标（画曲线用） | 支持命令 |
 | --- | --- | --- | --- |
@@ -47,8 +48,21 @@ SmartHomeDeviceLab/
 | 风扇 | `fan` | 风速 % | `switch`、`set_speed` |
 | 门锁 | `lock` | 电量 % | `set_lock` |
 | 传感器 | `sensor` | 温度 ℃ | —（只上报） |
+| 电视机 | `tv` | 音量 % | `switch`、`set_volume` |
+| 音响 | `speaker` | 音量 % | `switch`、`set_volume` |
+| 洗衣机 | `washer` | 进度 % | `switch`、`set_progress` |
+| 饮水机 | `waterdispenser` | 水温 ℃ | `switch`、`set_temperature` |
+| 空气净化器 | `airpurifier` | 风速 %（附 PM2.5） | `switch`、`set_speed` |
+| 浴霸 | `heater` | 温度 ℃ | `switch`、`set_temperature` |
+| 智能马桶 | `toilet` | 座圈温度 ℃ | `switch`、`set_temperature` |
+| 咖啡机 | `coffee` | 水温 ℃ | `switch`、`set_temperature` |
+| 洗碗机 | `dishwasher` | 进度 % | `switch`、`set_progress` |
+| 电动晾衣架 | `dryingrack` | 位置 % | `set_position` |
+| 净水器 | `purifier` | 出水 TDS | `switch` |
+| 投影仪 | `projector` | 亮度 % | `switch`、`set_brightness` |
 
-默认清单 8 台：客厅主灯、主卧床头灯、客厅窗帘、客厅空调、客厅插座、主卧风扇、大门门锁、温室传感器。
+默认清单 37 台，按四室两厅两卫一厨一阳台铺：灯具 6、插座 6、窗帘 4、空调 2、传感器 2、门锁 2，
+电视机/音响/投影仪/净化器/风扇/浴霸/马桶/净水器/洗碗机/饮水机/咖啡机/晾衣架/洗衣机各 1。
 
 ## 构建
 
@@ -68,7 +82,7 @@ cmake --build build
 
 ## 运行
 
-1. 先启动 **sim.exe**，默认在 9527 端口监听，界面里已有 8 台示例设备（覆盖七种类型）。
+1. 先启动 **sim.exe**，默认在 9527 端口监听，界面里已有 37 台示例设备（覆盖十九种类型）。
 2. 再启动 **monitor.exe**，启动 1.2 秒后自动连 `127.0.0.1:9527`，设备列表会依次亮起。
 3. 在监控端选中设备 → 「详情与控制」拖动亮度滑块 / 点开灯关灯 → 模拟器日志出现 `↓ 收到命令`、`↑ ack`，监控端显示往返时延。
 
