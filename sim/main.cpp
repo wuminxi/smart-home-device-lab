@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QTimer>
 
 int main(int argc, char** argv)
 {
@@ -20,6 +21,10 @@ int main(int argc, char** argv)
                                   QStringLiteral("监听端口，默认 9527"),
                                   QStringLiteral("port"), QStringLiteral("9527"));
     parser.addOption(portOption);
+    QCommandLineOption shotOption(QStringLiteral("shot"),
+                                  QStringLiteral("启动后延时保存窗口截图到指定 PNG 路径（材料取证用）"),
+                                  QStringLiteral("path"));
+    parser.addOption(shotOption);
     parser.process(app);
 
     DeviceManager manager;
@@ -32,6 +37,14 @@ int main(int argc, char** argv)
         qWarning() << "listen failed:" << listenError;
 
     window.show();
+
+    if (parser.isSet(shotOption)) {
+        const QString path = parser.value(shotOption);
+        QTimer::singleShot(6000, &window, [&window, path]() {
+            const bool ok = window.grab().save(path);
+            qInfo() << "shot:" << path << (ok ? "ok" : "failed");
+        });
+    }
 
     return app.exec();
 }
