@@ -49,11 +49,11 @@ void installFileLogger(const QString& tag)
     QDir().mkpath(dir);
     g_logPath = dir + QStringLiteral("/") + tag + QStringLiteral(".log");
     g_logFile.setFileName(g_logPath);
-    g_logFile.open(QIODevice::Append | QIODevice::Text);
+    const bool opened = g_logFile.open(QIODevice::Append | QIODevice::Text);
     g_logMutex.unlock();
 
     qInstallMessageHandler(messageHandler);
-    qInfo() << "logger started:" << g_logPath;
+    qInfo() << "logger started:" << g_logPath << (opened ? "ok" : "open failed");
 }
 
 QString logFilePath()
