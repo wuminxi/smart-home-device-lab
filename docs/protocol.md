@@ -25,7 +25,7 @@
  "payload":{"dev_type":"light","name":"客厅主灯","room":"客厅"}}
 ```
 
-`dev_type` 取值：`light`（灯具）、`curtain`（窗帘）、`sensor`（温湿度传感器）、`aircon`（空调）、`plug`（插座）、`fan`（风扇）、`lock`（门锁）。
+`dev_type` 取值共 19 种，完整清单与指标/量程见 `common/devicespec.cpp`：`light`（灯具）、`curtain`（窗帘）、`sensor`（温湿度传感器）、`aircon`（空调）、`plug`（插座）、`fan`（风扇）、`lock`（门锁）、`tv`（电视机）、`speaker`（音响）、`washer`（洗衣机）、`waterdispenser`（饮水机）、`airpurifier`（空气净化器）、`heater`（浴霸）、`toilet`（智能马桶）、`coffee`（咖啡机）、`dishwasher`（洗碗机）、`dryingrack`（电动晾衣架）、`purifier`（净水器）、`projector`（投影仪）。
 
 ### 2. telemetry（设备 → 监控端）
 
@@ -47,6 +47,14 @@
 | plug | `power`(0/1)、`watt`(0–3000) | 关机时 `watt=0` |
 | fan | `power`(0/1)、`speed`(0–100) | 关机时 `speed=0` |
 | lock | `locked`(0/1)、`battery`(0–100) | |
+| tv / speaker | `power`(0/1)、`volume`(0–100) | 关机时 `volume=0` |
+| washer / dishwasher | `power`(0/1)、`progress`(0–100) | 关机时 `progress=0` |
+| waterdispenser | `power`(0/1)、`temperature`(40–100 ℃) | |
+| airpurifier | `power`(0/1)、`speed`(0–100)、`pm25`(μg/m³) | 风速越高 PM2.5 越低 |
+| heater / toilet / coffee | `power`(0/1)、`temperature` / `seat_temp`(℃) | 浴霸 25–45、马桶 30–40、咖啡机 80–96 |
+| dryingrack | `position`(0–100)、`moving`(0/1) | |
+| purifier | `power`(0/1)、`tds`(0–500) | 出水纯净度，越低越好 |
+| projector | `power`(0/1)、`brightness`(0–100) | |
 
 ### 3. heartbeat（设备 → 监控端）
 
@@ -70,13 +78,17 @@
 
 | command | 适用类型 | params |
 | --- | --- | --- |
-| `switch` | light / aircon / plug / fan | `{"on":1}` / `{"on":0}` |
-| `set_brightness` | light | `{"value":0..100}` |
-| `set_position` | curtain | `{"value":0..100}` |
-| `set_temperature` | aircon | `{"value":16..30}` |
-| `set_speed` | fan | `{"value":0..100}` |
+| `switch` | 除 lock/sensor/curtain/dryingrack 外的 15 类 | `{"on":1}` / `{"on":0}` |
+| `set_brightness` | light / projector | `{"value":0..100}` |
+| `set_position` | curtain / dryingrack | `{"value":0..100}` |
+| `set_temperature` | aircon / waterdispenser / heater / toilet / coffee | `{"value":各自量程}` |
+| `set_speed` | fan / airpurifier | `{"value":0..100}` |
+| `set_volume` | tv / speaker | `{"value":0..100}` |
+| `set_progress` | washer / dishwasher | `{"value":0..100}` |
 | `set_lock` | lock | `{"locked":1}` 上锁 / `{"locked":0}` 开锁 |
 | `get_state` | 全部 | `{}` |
+
+默认清单 37 台（三/四个房间 + 厨房 + 阳台 + 玄关），同一类型下设备的 `device_id` 按 `<type>-NN` 编号，例如 `curtain-01..04`、`aircon-01..02`、`plug-01..06`。
 
 ### 5. ack（设备 → 监控端）
 
