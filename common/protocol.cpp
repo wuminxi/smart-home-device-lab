@@ -88,8 +88,9 @@ Msg makeHeartbeat(const QString& id, qint64 seq, qint64 ts, qint64 uptimeMs)
 Msg makeControl(const QString& id, qint64 seq, qint64 ts, const QString& command,
                 const QJsonObject& params)
 {
-    QJsonObject p = params;
+    QJsonObject p;
     p.insert(QStringLiteral("command"), command);
+    p.insert(QStringLiteral("params"), params);
     return makeMsg(MsgType::Control, id, seq, ts, p);
 }
 
