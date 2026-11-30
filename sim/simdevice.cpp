@@ -12,6 +12,10 @@ double baseFor(const QString& type)
 {
     if (type == QLatin1String("light")) return 60.0;
     if (type == QLatin1String("curtain")) return 40.0;
+    if (type == QLatin1String("aircon")) return 26.0;
+    if (type == QLatin1String("plug")) return 800.0;
+    if (type == QLatin1String("lock")) return 85.0;
+    if (type == QLatin1String("fan")) return 50.0;
     return 24.5; // sensor 温度基准
 }
 
@@ -19,7 +23,24 @@ double clampFor(const QString& type, double v)
 {
     if (type == QLatin1String("sensor"))
         return qBound(5.0, v, 45.0);
+    if (type == QLatin1String("aircon"))
+        return qBound(16.0, v, 30.0);
+    if (type == QLatin1String("plug"))
+        return qBound(0.0, v, 3000.0);
     return qBound(0.0, v, 100.0);
+}
+
+// 这几类设备关机后指标应当归零，否则曲线会在"关机"状态下继续画着功率/风速。
+bool metricGatedByPower(const QString& type)
+{
+    return type == QLatin1String("light") || type == QLatin1String("plug")
+           || type == QLatin1String("fan");
+}
+
+bool switchable(const QString& type)
+{
+    return type == QLatin1String("light") || type == QLatin1String("aircon")
+           || type == QLatin1String("plug") || type == QLatin1String("fan");
 }
 
 } // namespace
@@ -31,6 +52,14 @@ SimDevice::SimDevice(const QString& id, const QString& devType, const QString& n
     m_metric = baseFor(m_devType);
     if (m_devType == QLatin1String("sensor"))
         m_amplitude = 1.2;
+    else if (m_devType == QLatin1String("aircon"))
+        m_amplitude = 0.8;
+    else if (m_devType == QLatin1String("plug"))
+        m_amplitude = 120.0;
+    else if (m_devType == QLatin1String("lock"))
+        m_amplitude = 1.5;
+    else if (m_devType == QLatin1String("fan"))
+        m_amplitude = 8.0;
 
     m_reportTimer = new QTimer(this);
     m_reportTimer->setInterval(m_intervalSec * 1000);
@@ -103,7 +132,10 @@ void SimDevice::onReportTick()
 {
     if (!m_online)
         return;
-    m_metric = nextMetric(baseFor(m_devType));
+    if (!m_power && metricGatedByPower(m_devType))
+        m_metric = 0.0;
+    else
+        m_metric = nextMetric(baseFor(m_devType));
     recomputeState();
     m_lastReportTs = QDateTime::currentMSecsSinceEpoch();
     emitMsg(sh::makeTelemetry(m_id, ++m_seq, m_lastReportTs, m_state));
@@ -145,32 +177,38 @@ double SimDevice::nextMetric(double base)
 void SimDevice::recomputeState()
 {
     if (m_devType == QLatin1String("light")) {
-        m_state.insert(QStringLiteral("power"), m_metric > 1.0 ? 1 : 0);
-        m_state.insert(QStringLiteral("brightness"), int(m_metric));
+        m_state.insert(QStringLiteral("power"), (m_power && m_metric > 1.0) ? 1 : 0);
+        m_state.insert(QStringLiteral("brightness"), m_power ? int(m_metric) : 0);
     } else if (m_devType == QLatin1String("curtain")) {
         m_state.insert(QStringLiteral("position"), int(m_metric));
         m_state.insert(QStringLiteral("moving"), 0);
-    } else {
+    } else if (m_devType == QLatin1String("sensor")) {
         const double temp = qRound(m_metric * 10.0) / 10.0;
         const double hum = qBound(20.0, 55.0 + (m_metric - baseFor(m_devType)) * 1.5, 90.0);
         m_state.insert(QStringLiteral("temperature"), temp);
         m_state.insert(QStringLiteral("humidity"), qRound(hum));
+    } else if (m_devType == QLatin1String("aircon")) {
+        const int target = int(qRound(m_metric));
+        m_state.insert(QStringLiteral("power"), m_power ? 1 : 0);
+        m_state.insert(QStringLiteral("target_temp"), target);
+        m_state.insert(QStringLiteral("mode"),
+                       target <= 26 ? QStringLiteral("制冷") : QStringLiteral("制热"));
+        m_state.insert(QStringLiteral("room_temp"), qRound((m_metric + 1.2) * 10.0) / 10.0);
+    } else if (m_devType == QLatin1String("plug")) {
+        m_state.insert(QStringLiteral("power"), m_power ? 1 : 0);
+        m_state.insert(QStringLiteral("watt"), qRound(m_power ? m_metric : 0.0));
+    } else if (m_devType == QLatin1String("lock")) {
+        m_state.insert(QStringLiteral("locked"), m_locked ? 1 : 0);
+        m_state.insert(QStringLiteral("battery"), int(qRound(m_metric)));
+    } else if (m_devType == QLatin1String("fan")) {
+        m_state.insert(QStringLiteral("power"), m_power ? 1 : 0);
+        m_state.insert(QStringLiteral("speed"), int(qRound(m_power ? m_metric : 0.0)));
     }
 }
 
 QString SimDevice::stateText() const
 {
-    if (m_devType == QLatin1String("light")) {
-        if (m_state.value(QStringLiteral("power")).toInt() == 0)
-            return QStringLiteral("关闭");
-        return QStringLiteral("开 · 亮度 %1%")
-            .arg(m_state.value(QStringLiteral("brightness")).toInt());
-    }
-    if (m_devType == QLatin1String("curtain"))
-        return QStringLiteral("开度 %1%").arg(m_state.value(QStringLiteral("position")).toInt());
-    return QStringLiteral("%1℃ / 湿度 %2%")
-        .arg(m_state.value(QStringLiteral("temperature")).toDouble(), 0, 'f', 1)
-        .arg(m_state.value(QStringLiteral("humidity")).toInt());
+    return sh::stateSummary(m_devType, m_state);
 }
 
 void SimDevice::applyCommand(const QString& command, const QJsonObject& params, int* code,
@@ -179,20 +217,25 @@ void SimDevice::applyCommand(const QString& command, const QJsonObject& params, 
     *code = int(sh::ErrCode::Ok);
     *message = sh::errText(0);
 
-    if (command == QLatin1String("get_state")) {
+    if (command == QLatin1String("get_state"))
         return;
-    }
+
     if (command == QLatin1String("switch")) {
-        if (m_devType != QLatin1String("light")) {
+        if (!switchable(m_devType)) {
             *code = int(sh::ErrCode::Unsupported);
-            *message = QStringLiteral("该设备不支持 switch 命令");
+            *message = QStringLiteral("%1不支持 switch 命令").arg(sh::devTypeName(m_devType));
             return;
         }
         const bool on = params.value(QStringLiteral("on")).toInt() != 0;
-        if (!on)
-            m_metric = 0.0;
-        else if (m_metric < 1.0)
-            m_metric = baseFor(m_devType);
+        m_power = on;
+        if (m_devType == QLatin1String("light")) {
+            if (!on)
+                m_metric = 0.0;
+            else if (m_metric < 1.0)
+                m_metric = baseFor(m_devType);
+        } else if (metricGatedByPower(m_devType)) {
+            m_metric = on ? baseFor(m_devType) : 0.0;
+        }
     } else if (command == QLatin1String("set_brightness")) {
         if (m_devType != QLatin1String("light")) {
             *code = int(sh::ErrCode::Unsupported);
@@ -200,6 +243,7 @@ void SimDevice::applyCommand(const QString& command, const QJsonObject& params, 
             return;
         }
         m_metric = clampFor(m_devType, params.value(QStringLiteral("value")).toDouble());
+        m_power = m_metric > 0;
     } else if (command == QLatin1String("set_position")) {
         if (m_devType != QLatin1String("curtain")) {
             *code = int(sh::ErrCode::Unsupported);
@@ -207,6 +251,29 @@ void SimDevice::applyCommand(const QString& command, const QJsonObject& params, 
             return;
         }
         m_metric = clampFor(m_devType, params.value(QStringLiteral("value")).toDouble());
+    } else if (command == QLatin1String("set_temperature")) {
+        if (m_devType != QLatin1String("aircon")) {
+            *code = int(sh::ErrCode::Unsupported);
+            *message = QStringLiteral("该设备不支持 set_temperature 命令");
+            return;
+        }
+        m_metric = clampFor(m_devType, params.value(QStringLiteral("value")).toDouble());
+        m_power = true;
+    } else if (command == QLatin1String("set_speed")) {
+        if (m_devType != QLatin1String("fan")) {
+            *code = int(sh::ErrCode::Unsupported);
+            *message = QStringLiteral("该设备不支持 set_speed 命令");
+            return;
+        }
+        m_metric = clampFor(m_devType, params.value(QStringLiteral("value")).toDouble());
+        m_power = m_metric > 0;
+    } else if (command == QLatin1String("set_lock")) {
+        if (m_devType != QLatin1String("lock")) {
+            *code = int(sh::ErrCode::Unsupported);
+            *message = QStringLiteral("该设备不支持 set_lock 命令");
+            return;
+        }
+        m_locked = params.value(QStringLiteral("locked")).toInt() != 0;
     } else {
         *code = int(sh::ErrCode::Unsupported);
         *message = QStringLiteral("未知命令 %1").arg(command);

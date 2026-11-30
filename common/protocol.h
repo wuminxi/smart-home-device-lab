@@ -63,5 +63,7 @@ bool parseFrame(const QByteArray& frame, Msg* out, QString* error);
 
 QString devTypeName(const QString& devType);
 QString devTypeMetric(const QString& devType);
+// 把状态 JSON 压成一行中文摘要，模拟器表格与监控端列表共用同一套口径。
+QString stateSummary(const QString& devType, const QJsonObject& state);
 
 } // namespace sh

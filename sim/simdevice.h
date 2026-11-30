@@ -84,6 +84,8 @@ private:
     int m_delayMs = 200;
     bool m_online = true;
     bool m_busy = false;
+    bool m_power = true;   // 灯具/空调/插座/风扇的开关状态
+    bool m_locked = true;  // 门锁的锁止状态
 
     QJsonObject m_state;
     qint64 m_seq = 0;

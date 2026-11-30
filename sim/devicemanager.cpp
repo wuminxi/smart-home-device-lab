@@ -4,7 +4,9 @@ DeviceManager::DeviceManager(QObject* parent) : QObject(parent) {}
 
 QStringList DeviceManager::supportedTypes()
 {
-    return {QStringLiteral("light"), QStringLiteral("curtain"), QStringLiteral("sensor")};
+    return {QStringLiteral("light"),     QStringLiteral("curtain"), QStringLiteral("aircon"),
+            QStringLiteral("plug"),      QStringLiteral("fan"),     QStringLiteral("lock"),
+            QStringLiteral("sensor")};
 }
 
 QString DeviceManager::typeLabel(const QString& devType)

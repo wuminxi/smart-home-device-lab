@@ -177,6 +177,10 @@ QString devTypeName(const QString& devType)
     if (devType == QLatin1String("light")) return QStringLiteral("灯具");
     if (devType == QLatin1String("curtain")) return QStringLiteral("窗帘");
     if (devType == QLatin1String("sensor")) return QStringLiteral("传感器");
+    if (devType == QLatin1String("aircon")) return QStringLiteral("空调");
+    if (devType == QLatin1String("plug")) return QStringLiteral("插座");
+    if (devType == QLatin1String("lock")) return QStringLiteral("门锁");
+    if (devType == QLatin1String("fan")) return QStringLiteral("风扇");
     return QStringLiteral("未知(%1)").arg(devType);
 }
 
@@ -185,7 +189,52 @@ QString devTypeMetric(const QString& devType)
     if (devType == QLatin1String("light")) return QStringLiteral("brightness");
     if (devType == QLatin1String("curtain")) return QStringLiteral("position");
     if (devType == QLatin1String("sensor")) return QStringLiteral("temperature");
+    if (devType == QLatin1String("aircon")) return QStringLiteral("target_temp");
+    if (devType == QLatin1String("plug")) return QStringLiteral("watt");
+    if (devType == QLatin1String("lock")) return QStringLiteral("battery");
+    if (devType == QLatin1String("fan")) return QStringLiteral("speed");
     return QStringLiteral("value");
+}
+
+QString stateSummary(const QString& devType, const QJsonObject& state)
+{
+    if (devType == QLatin1String("light")) {
+        if (state.value(QStringLiteral("power")).toInt() == 0)
+            return QStringLiteral("关闭");
+        return QStringLiteral("开 · 亮度 %1%")
+            .arg(state.value(QStringLiteral("brightness")).toInt());
+    }
+    if (devType == QLatin1String("curtain"))
+        return QStringLiteral("开度 %1%").arg(state.value(QStringLiteral("position")).toInt());
+    if (devType == QLatin1String("sensor"))
+        return QStringLiteral("%1℃ / 湿度 %2%")
+            .arg(state.value(QStringLiteral("temperature")).toDouble(), 0, 'f', 1)
+            .arg(state.value(QStringLiteral("humidity")).toInt());
+    if (devType == QLatin1String("aircon")) {
+        if (state.value(QStringLiteral("power")).toInt() == 0)
+            return QStringLiteral("关闭");
+        return QStringLiteral("%1℃ · %2")
+            .arg(state.value(QStringLiteral("target_temp")).toInt())
+            .arg(state.value(QStringLiteral("mode")).toString());
+    }
+    if (devType == QLatin1String("plug")) {
+        if (state.value(QStringLiteral("power")).toInt() == 0)
+            return QStringLiteral("关闭");
+        return QStringLiteral("功率 %1W")
+            .arg(state.value(QStringLiteral("watt")).toDouble(), 0, 'f', 0);
+    }
+    if (devType == QLatin1String("lock"))
+        return state.value(QStringLiteral("locked")).toInt() != 0
+                   ? QStringLiteral("已上锁 · 电量 %1%")
+                         .arg(state.value(QStringLiteral("battery")).toInt())
+                   : QStringLiteral("已解锁 · 电量 %1%")
+                         .arg(state.value(QStringLiteral("battery")).toInt());
+    if (devType == QLatin1String("fan")) {
+        if (state.value(QStringLiteral("power")).toInt() == 0)
+            return QStringLiteral("关闭");
+        return QStringLiteral("风速 %1%").arg(state.value(QStringLiteral("speed")).toInt());
+    }
+    return QStringLiteral("-");
 }
 
 } // namespace sh
