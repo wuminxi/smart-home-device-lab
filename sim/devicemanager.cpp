@@ -53,10 +53,28 @@ SimDevice* DeviceManager::find(const QString& id) const
 
 void DeviceManager::seedDefaults()
 {
-    add(QStringLiteral("light-01"), QStringLiteral("light"), QStringLiteral("客厅主灯"),
-        QStringLiteral("客厅"));
-    add(QStringLiteral("curtain-01"), QStringLiteral("curtain"), QStringLiteral("客厅窗帘"),
-        QStringLiteral("客厅"));
-    add(QStringLiteral("sensor-01"), QStringLiteral("sensor"), QStringLiteral("温室传感器"),
-        QStringLiteral("温室"));
+    // 一套覆盖全部七种类型的示例清单：客厅、主卧、玄关、温室各有设备，
+    // 数据规则也刻意错开，监控端一连上就能看到直线/抖动/正弦三种曲线形态。
+    struct Seed {
+        const char* id;
+        const char* type;
+        const char* name;
+        const char* room;
+        SimDevice::Pattern pattern;
+    };
+    static const Seed seeds[] = {
+        {"light-01", "light", "客厅主灯", "客厅", SimDevice::Pattern::Random},
+        {"light-02", "light", "主卧床头灯", "主卧", SimDevice::Pattern::Fixed},
+        {"curtain-01", "curtain", "客厅窗帘", "客厅", SimDevice::Pattern::Sine},
+        {"aircon-01", "aircon", "客厅空调", "客厅", SimDevice::Pattern::Sine},
+        {"plug-01", "plug", "客厅插座", "客厅", SimDevice::Pattern::Random},
+        {"fan-01", "fan", "主卧风扇", "主卧", SimDevice::Pattern::Sine},
+        {"lock-01", "lock", "大门门锁", "玄关", SimDevice::Pattern::Fixed},
+        {"sensor-01", "sensor", "温室传感器", "温室", SimDevice::Pattern::Random},
+    };
+    for (const Seed& s : seeds) {
+        if (SimDevice* dev = add(QString::fromUtf8(s.id), QString::fromUtf8(s.type),
+                                 QString::fromUtf8(s.name), QString::fromUtf8(s.room)))
+            dev->setPattern(s.pattern);
+    }
 }

@@ -92,7 +92,8 @@ void SimWindow::buildUi()
     top->addSpacing(12);
     top->addWidget(m_statusLabel, 1);
 
-    auto* seedBtn = new QPushButton(QStringLiteral("造 3 台示例设备"));
+    auto* seedBtn = new QPushButton(QStringLiteral("补齐示例设备"));
+    seedBtn->setToolTip(QStringLiteral("按示例清单补齐 8 台设备，覆盖灯具/窗帘/空调/插座/风扇/门锁/传感器七种类型"));
     auto* kickBtn = new QPushButton(QStringLiteral("模拟断线"));
     kickBtn->setToolTip(QStringLiteral("强制断开所有已连接的监控端，用于演示断线与重连"));
     top->addWidget(seedBtn);
