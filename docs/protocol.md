@@ -25,7 +25,7 @@
  "payload":{"dev_type":"light","name":"客厅主灯","room":"客厅"}}
 ```
 
-`dev_type` 取值：`light`（灯具）、`curtain`（窗帘）、`sensor`（温湿度传感器）。
+`dev_type` 取值：`light`（灯具）、`curtain`（窗帘）、`sensor`（温湿度传感器）、`aircon`（空调）、`plug`（插座）、`fan`（风扇）、`lock`（门锁）。
 
 ### 2. telemetry（设备 → 监控端）
 
@@ -43,6 +43,10 @@
 | light | `power`(0/1)、`brightness`(0–100) | |
 | curtain | `position`(0–100)、`moving`(0/1) | |
 | sensor | `temperature`(℃)、`humidity`(%) | 5–45 ℃、20–90 % |
+| aircon | `power`(0/1)、`target_temp`(16–30)、`mode`(制冷/制热)、`room_temp`(℃) | |
+| plug | `power`(0/1)、`watt`(0–3000) | 关机时 `watt=0` |
+| fan | `power`(0/1)、`speed`(0–100) | 关机时 `speed=0` |
+| lock | `locked`(0/1)、`battery`(0–100) | |
 
 ### 3. heartbeat（设备 → 监控端）
 
@@ -66,9 +70,12 @@
 
 | command | 适用类型 | params |
 | --- | --- | --- |
-| `switch` | light | `{"on":1}` / `{"on":0}` |
+| `switch` | light / aircon / plug / fan | `{"on":1}` / `{"on":0}` |
 | `set_brightness` | light | `{"value":0..100}` |
 | `set_position` | curtain | `{"value":0..100}` |
+| `set_temperature` | aircon | `{"value":16..30}` |
+| `set_speed` | fan | `{"value":0..100}` |
+| `set_lock` | lock | `{"locked":1}` 上锁 / `{"locked":0}` 开锁 |
 | `get_state` | 全部 | `{}` |
 
 ### 5. ack（设备 → 监控端）
