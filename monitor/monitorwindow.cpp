@@ -1,5 +1,6 @@
 #include "monitor/monitorwindow.h"
 
+#include "common/devicespec.h"
 #include "monitor/chartwidget.h"
 #include "monitor/dbmanager.h"
 #include "monitor/devicemodel.h"
@@ -492,34 +493,25 @@ void MonitorWindow::refreshDetail(const DeviceRow& row)
     m_lblValue->setText(row.valueText.isEmpty() ? QStringLiteral("-") : row.valueText);
     m_lblAck->setText(QStringLiteral("命令结果：-"));
 
-    const bool isLight = row.devType == QLatin1String("light");
-    const bool isCurtain = row.devType == QLatin1String("curtain");
-    const bool isAircon = row.devType == QLatin1String("aircon");
-    const bool isFan = row.devType == QLatin1String("fan");
-    const bool canSwitch = isLight || isAircon || isFan
-                           || row.devType == QLatin1String("plug");
-    const bool canSlide = isLight || isCurtain || isAircon || isFan;
+    const sh::DeviceSpec* spec = sh::specOf(row.devType);
+    const bool switchable = spec && spec->switchable;
+    const bool adjustable = spec && spec->adjustable;
 
-    m_valueSlider->setEnabled(canSlide);
-    m_onBtn->setEnabled(canSwitch);
-    m_offBtn->setEnabled(canSwitch);
+    m_valueSlider->setEnabled(adjustable);
+    m_onBtn->setEnabled(switchable);
+    m_offBtn->setEnabled(switchable);
     m_readBtn->setEnabled(true);
 
-    // 不同设备量程不同：空调是 16~30℃，其余是 0~100%。
-    m_valueSlider->setRange(isAircon ? 16 : 0, isAircon ? 30 : 100);
-    if (isLight)
-        m_valueSlider->setValue(row.state.value(QStringLiteral("brightness")).toInt());
-    else if (isCurtain)
-        m_valueSlider->setValue(row.state.value(QStringLiteral("position")).toInt());
-    else if (isAircon)
-        m_valueSlider->setValue(row.state.value(QStringLiteral("target_temp")).toInt());
-    else if (isFan)
-        m_valueSlider->setValue(row.state.value(QStringLiteral("speed")).toInt());
-    else
+    if (adjustable) {
+        m_valueSlider->setRange(int(spec->min), int(spec->max));
+        const int v = row.state.value(spec->metricKey).toInt();
+        m_valueSlider->setValue(qBound(int(spec->min), v, int(spec->max)));
+        m_sliderLabel->setText(QStringLiteral("%1%2").arg(m_valueSlider->value()).arg(spec->unit));
+    } else {
+        m_valueSlider->setRange(0, 100);
         m_valueSlider->setValue(0);
-
-    m_sliderLabel->setText(isAircon ? QStringLiteral("%1℃").arg(m_valueSlider->value())
-                                    : QString::number(m_valueSlider->value()));
+        m_sliderLabel->setText(QStringLiteral("-"));
+    }
 
     m_loadingDetail = false;
 }
@@ -530,8 +522,9 @@ void MonitorWindow::onSliderValueChanged(int value)
         return;
     const QString id = selectedDeviceId();
     const DeviceRow* row = id.isEmpty() ? nullptr : m_deviceModel->rowAt(m_deviceModel->rowOf(id));
-    const bool isAircon = row && row->devType == QLatin1String("aircon");
-    m_sliderLabel->setText(isAircon ? QStringLiteral("%1℃").arg(value) : QString::number(value));
+    const sh::DeviceSpec* spec = row ? sh::specOf(row->devType) : nullptr;
+    m_sliderLabel->setText(spec ? QStringLiteral("%1%2").arg(value).arg(spec->unit)
+                                : QString::number(value));
 }
 
 void MonitorWindow::onSliderReleased()
@@ -540,18 +533,12 @@ void MonitorWindow::onSliderReleased()
         return;
     const QString id = selectedDeviceId();
     const DeviceRow* row = m_deviceModel->rowAt(m_deviceModel->rowOf(id));
-    if (!row)
+    const sh::DeviceSpec* spec = row ? sh::specOf(row->devType) : nullptr;
+    if (!spec || !spec->adjustable)
         return;
 
-    const QJsonObject params{{QStringLiteral("value"), m_valueSlider->value()}};
-    if (row->devType == QLatin1String("light"))
-        sendControl(id, QStringLiteral("set_brightness"), params);
-    else if (row->devType == QLatin1String("curtain"))
-        sendControl(id, QStringLiteral("set_position"), params);
-    else if (row->devType == QLatin1String("aircon"))
-        sendControl(id, QStringLiteral("set_temperature"), params);
-    else if (row->devType == QLatin1String("fan"))
-        sendControl(id, QStringLiteral("set_speed"), params);
+    sendControl(id, spec->sliderCmd,
+                QJsonObject{{QStringLiteral("value"), m_valueSlider->value()}});
 }
 
 void MonitorWindow::onSwitchOn()

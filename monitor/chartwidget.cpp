@@ -1,5 +1,8 @@
 #include "monitor/chartwidget.h"
 
+#include "common/devicespec.h"
+#include "common/protocol.h"
+
 #include <QDateTime>
 #include <QPainter>
 #include <QVBoxLayout>
@@ -52,34 +55,20 @@ void ChartWidget::resetFor(const QString& deviceId, const QString& devType)
     m_devType = devType;
     m_series->clear();
 
-    if (devType == QLatin1String("sensor")) {
-        m_axisY->setRange(5, 45);
-        m_axisY->setLabelFormat(QStringLiteral("%.1f"));
-        m_chart->setTitle(QStringLiteral("%1 · 温度 ℃").arg(deviceId));
-    } else if (devType == QLatin1String("aircon")) {
-        m_axisY->setRange(16, 30);
-        m_axisY->setLabelFormat(QStringLiteral("%.0f"));
-        m_chart->setTitle(QStringLiteral("%1 · 设定温度 ℃").arg(deviceId));
-    } else if (devType == QLatin1String("plug")) {
-        m_axisY->setRange(0, 3000);
-        m_axisY->setLabelFormat(QStringLiteral("%.0f"));
-        m_chart->setTitle(QStringLiteral("%1 · 功率 W").arg(deviceId));
-    } else if (devType == QLatin1String("lock")) {
-        m_axisY->setRange(0, 100);
-        m_axisY->setLabelFormat(QStringLiteral("%.0f"));
-        m_chart->setTitle(QStringLiteral("%1 · 电量 %").arg(deviceId));
-    } else if (devType == QLatin1String("fan")) {
-        m_axisY->setRange(0, 100);
-        m_axisY->setLabelFormat(QStringLiteral("%.0f"));
-        m_chart->setTitle(QStringLiteral("%1 · 风速 %").arg(deviceId));
-    } else if (devType == QLatin1String("curtain")) {
-        m_axisY->setRange(0, 100);
-        m_axisY->setLabelFormat(QStringLiteral("%.0f"));
-        m_chart->setTitle(QStringLiteral("%1 · 开度 %").arg(deviceId));
+    const sh::DeviceSpec* spec = sh::specOf(devType);
+    if (spec) {
+        m_axisY->setRange(spec->min, spec->max);
+        m_axisY->setLabelFormat(spec->decimals > 0 ? QStringLiteral("%.1f")
+                                                   : QStringLiteral("%.0f"));
+        const QString metricLabel = spec->sliderLabel.isEmpty()
+                                        ? sh::devTypeName(devType)
+                                        : spec->sliderLabel;
+        m_chart->setTitle(QStringLiteral("%1 · %2%3")
+                              .arg(deviceId, metricLabel, spec->unit));
     } else {
         m_axisY->setRange(0, 100);
         m_axisY->setLabelFormat(QStringLiteral("%.0f"));
-        m_chart->setTitle(QStringLiteral("%1 · 亮度 %").arg(deviceId));
+        m_chart->setTitle(QStringLiteral("%1 · 数值").arg(deviceId));
     }
     m_axisX->setRange(QDateTime::currentDateTime().addSecs(-60), QDateTime::currentDateTime());
 }

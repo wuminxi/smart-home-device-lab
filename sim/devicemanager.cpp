@@ -1,12 +1,15 @@
 #include "sim/devicemanager.h"
 
+#include "common/devicespec.h"
+
 DeviceManager::DeviceManager(QObject* parent) : QObject(parent) {}
 
 QStringList DeviceManager::supportedTypes()
 {
-    return {QStringLiteral("light"),     QStringLiteral("curtain"), QStringLiteral("aircon"),
-            QStringLiteral("plug"),      QStringLiteral("fan"),     QStringLiteral("lock"),
-            QStringLiteral("sensor")};
+    QStringList types;
+    for (const sh::DeviceSpec& spec : sh::deviceSpecs())
+        types << spec.type;
+    return types;
 }
 
 QString DeviceManager::typeLabel(const QString& devType)
