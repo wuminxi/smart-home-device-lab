@@ -1,0 +1,127 @@
+#pragma once
+
+#include "common/protocol.h"
+
+#include <QHash>
+#include <QMainWindow>
+#include <QString>
+
+class QCheckBox;
+class QFile;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
+class QSlider;
+class QSpinBox;
+class QSqlDatabase;
+class QSortFilterProxyModel;
+class QTabWidget;
+class QTableView;
+
+class ChartWidget;
+class DbManager;
+class DeviceTableModel;
+class EventModel;
+class MonitorClient;
+struct DeviceRow;
+
+struct PendingCmd {
+    QString deviceId;
+    QString command;
+    qint64 sentTs = 0;
+};
+
+// 监控端主界面：设备列表、详情控制、通信日志、事件统计、手动报文。
+class MonitorWindow : public QMainWindow
+{
+    Q_OBJECT
+
+public:
+    MonitorWindow(MonitorClient* client, DbManager* db, QWidget* parent = nullptr);
+
+private slots:
+    void onToggleConnect();
+    void onConnected();
+    void onDisconnected();
+    void onFrame(const sh::Msg& msg, const QString& raw);
+    void onFrameSent(const QString& raw);
+    void onClientLog(const QString& text);
+    void onStateChanged(const QString& text);
+    void onReconnectScheduled(int delayMs);
+    void onDeviceSelectionChanged();
+    void onSliderReleased();
+    void onSliderValueChanged(int value);
+    void onSwitchOn();
+    void onSwitchOff();
+    void onReadState();
+    void onExportCsv();
+    void onToggleRecord();
+    void onSendManual();
+    void onInsertTemplate();
+    void onWatchdog();
+
+private:
+    void buildUi();
+    void appendFrameLog(const QString& arrow, const sh::Msg& msg, const QString& raw);
+    void appendPlainLog(const QString& text);
+    void updateStats();
+    void refreshDetail(const DeviceRow& row);
+    void sendControl(const QString& deviceId, const QString& command, const QJsonObject& params);
+    void resolvePending(qint64 seq, int code, const QString& message);
+    void writeRecord(const QString& direction, const QString& raw);
+    QString selectedDeviceId() const;
+    void setConnectedUi(bool connected);
+    void raiseEvent(const QString& deviceId, const QString& level, const QString& kind,
+                    const QString& detail);
+
+    MonitorClient* m_client = nullptr;
+    DbManager* m_db = nullptr;
+    DeviceTableModel* m_deviceModel = nullptr;
+    QSortFilterProxyModel* m_proxy = nullptr;
+    EventModel* m_eventModel = nullptr;
+    ChartWidget* m_chart = nullptr;
+
+    QLineEdit* m_hostEdit = nullptr;
+    QSpinBox* m_portSpin = nullptr;
+    QPushButton* m_connectBtn = nullptr;
+    QPushButton* m_recordBtn = nullptr;
+    QLineEdit* m_filterEdit = nullptr;
+    QCheckBox* m_onlyCmdCheck = nullptr;
+
+    QTableView* m_deviceTable = nullptr;
+    QTableView* m_eventTable = nullptr;
+    QTabWidget* m_tabs = nullptr;
+    QPlainTextEdit* m_logView = nullptr;
+    QPlainTextEdit* m_manualEdit = nullptr;
+
+    QLabel* m_lblId = nullptr;
+    QLabel* m_lblType = nullptr;
+    QLabel* m_lblOnline = nullptr;
+    QLabel* m_lblLast = nullptr;
+    QLabel* m_lblValue = nullptr;
+    QLabel* m_lblAck = nullptr;
+    QLabel* m_sliderLabel = nullptr;
+    QSlider* m_valueSlider = nullptr;
+    QPushButton* m_onBtn = nullptr;
+    QPushButton* m_offBtn = nullptr;
+    QPushButton* m_readBtn = nullptr;
+
+    QLabel* m_statRx = nullptr;
+    QLabel* m_statTx = nullptr;
+    QLabel* m_statErr = nullptr;
+    QLabel* m_statRtt = nullptr;
+    QLabel* m_statPending = nullptr;
+
+    QHash<qint64, PendingCmd> m_pending;
+    qint64 m_outSeq = 1000;
+    int m_rxCount = 0;
+    int m_txCount = 0;
+    int m_errCount = 0;
+    qint64 m_rttSum = 0;
+    int m_rttCount = 0;
+
+    QFile* m_recordFile = nullptr;
+    bool m_loadingDetail = false;
+    bool m_detailHasDevice = false;
+};

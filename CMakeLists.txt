@@ -24,6 +24,17 @@ qt_add_executable(sim WIN32
 )
 target_link_libraries(sim PRIVATE shcommon Qt6::Widgets Qt6::Network)
 
+qt_add_executable(monitor WIN32
+    monitor/main.cpp
+    monitor/monitorclient.h   monitor/monitorclient.cpp
+    monitor/devicemodel.h     monitor/devicemodel.cpp
+    monitor/eventmodel.h      monitor/eventmodel.cpp
+    monitor/dbmanager.h       monitor/dbmanager.cpp
+    monitor/chartwidget.h     monitor/chartwidget.cpp
+    monitor/monitorwindow.h   monitor/monitorwindow.cpp
+)
+target_link_libraries(monitor PRIVATE shcommon Qt6::Widgets Qt6::Network Qt6::Sql Qt6::Charts)
+
 enable_testing()
 add_executable(proto_test tests/proto_test.cpp)
 target_link_libraries(proto_test PRIVATE shcommon)

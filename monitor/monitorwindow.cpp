@@ -1,0 +1,712 @@
+#include "monitor/monitorwindow.h"
+
+#include "monitor/chartwidget.h"
+#include "monitor/dbmanager.h"
+#include "monitor/devicemodel.h"
+#include "monitor/eventmodel.h"
+#include "monitor/monitorclient.h"
+
+#include <QCheckBox>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSlider>
+#include <QSortFilterProxyModel>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QStandardPaths>
+#include <QStatusBar>
+#include <QTabWidget>
+#include <QTableView>
+#include <QTimer>
+#include <QVBoxLayout>
+
+namespace {
+QString nowText()
+{
+    return QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
+}
+
+QString timeOf(qint64 ts)
+{
+    return ts > 0 ? QDateTime::fromMSecsSinceEpoch(ts).toString(QStringLiteral("HH:mm:ss"))
+                  : QStringLiteral("-");
+}
+} // namespace
+
+MonitorWindow::MonitorWindow(MonitorClient* client, DbManager* db, QWidget* parent)
+    : QMainWindow(parent), m_client(client), m_db(db)
+{
+    m_deviceModel = new DeviceTableModel(this);
+    m_eventModel = new EventModel(this);
+    m_proxy = new QSortFilterProxyModel(this);
+    m_proxy->setSourceModel(m_deviceModel);
+    m_proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
+    m_proxy->setFilterKeyColumn(-1);
+
+    buildUi();
+
+    connect(m_client, &MonitorClient::connected, this, &MonitorWindow::onConnected);
+    connect(m_client, &MonitorClient::disconnected, this, &MonitorWindow::onDisconnected);
+    connect(m_client, &MonitorClient::frameReceived, this, &MonitorWindow::onFrame);
+    connect(m_client, &MonitorClient::frameSent, this, &MonitorWindow::onFrameSent);
+    connect(m_client, &MonitorClient::logText, this, &MonitorWindow::onClientLog);
+    connect(m_client, &MonitorClient::stateChanged, this, &MonitorWindow::onStateChanged);
+    connect(m_client, &MonitorClient::reconnectScheduled, this,
+            &MonitorWindow::onReconnectScheduled);
+
+    auto* watchdog = new QTimer(this);
+    watchdog->setInterval(1000);
+    connect(watchdog, &QTimer::timeout, this, &MonitorWindow::onWatchdog);
+    watchdog->start();
+
+    updateStats();
+    statusBar()->showMessage(QStringLiteral("数据库：%1").arg(m_db->path()));
+}
+
+void MonitorWindow::buildUi()
+{
+    setWindowTitle(QStringLiteral("智能家居设备监控调试台 - 监控端"));
+    resize(1280, 820);
+
+    auto* central = new QWidget(this);
+    auto* root = new QVBoxLayout(central);
+
+    auto* top = new QHBoxLayout;
+    top->addWidget(new QLabel(QStringLiteral("主机")));
+    m_hostEdit = new QLineEdit(QStringLiteral("127.0.0.1"));
+    m_hostEdit->setMaximumWidth(150);
+    top->addWidget(m_hostEdit);
+
+    top->addWidget(new QLabel(QStringLiteral("端口")));
+    m_portSpin = new QSpinBox;
+    m_portSpin->setRange(1024, 65535);
+    m_portSpin->setValue(9527);
+    top->addWidget(m_portSpin);
+
+    m_connectBtn = new QPushButton(QStringLiteral("连接"));
+    top->addWidget(m_connectBtn);
+
+    m_recordBtn = new QPushButton(QStringLiteral("开始录制"));
+    m_recordBtn->setCheckable(true);
+    top->addWidget(m_recordBtn);
+
+    auto* exportBtn = new QPushButton(QStringLiteral("导出 CSV"));
+    top->addWidget(exportBtn);
+
+    top->addSpacing(16);
+    m_onlyCmdCheck = new QCheckBox(QStringLiteral("日志只看命令与应答"));
+    top->addWidget(m_onlyCmdCheck);
+    top->addStretch(1);
+    root->addLayout(top);
+
+    auto* splitter = new QSplitter(Qt::Horizontal);
+
+    // 左：设备列表（可过滤）
+    auto* left = new QWidget;
+    auto* leftLayout = new QVBoxLayout(left);
+    leftLayout->setContentsMargins(0, 0, 0, 0);
+    m_filterEdit = new QLineEdit;
+    m_filterEdit->setPlaceholderText(QStringLiteral("按设备ID / 名称 / 房间过滤"));
+    m_filterEdit->setClearButtonEnabled(true);
+    leftLayout->addWidget(m_filterEdit);
+
+    m_deviceTable = new QTableView;
+    m_deviceTable->setModel(m_proxy);
+    m_deviceTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_deviceTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_deviceTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_deviceTable->setSortingEnabled(true);
+    m_deviceTable->horizontalHeader()->setStretchLastSection(true);
+    m_deviceTable->verticalHeader()->setVisible(false);
+    m_deviceTable->setAlternatingRowColors(true);
+    leftLayout->addWidget(m_deviceTable, 1);
+    splitter->addWidget(left);
+
+    // 右：功能页签
+    m_tabs = new QTabWidget;
+
+    auto* detail = new QWidget;
+    auto* detailLayout = new QVBoxLayout(detail);
+    auto* infoBox = new QFormLayout;
+    m_lblId = new QLabel(QStringLiteral("-"));
+    m_lblType = new QLabel(QStringLiteral("-"));
+    m_lblOnline = new QLabel(QStringLiteral("-"));
+    m_lblLast = new QLabel(QStringLiteral("-"));
+    m_lblValue = new QLabel(QStringLiteral("-"));
+    infoBox->addRow(QStringLiteral("设备ID"), m_lblId);
+    infoBox->addRow(QStringLiteral("类型"), m_lblType);
+    infoBox->addRow(QStringLiteral("状态"), m_lblOnline);
+    infoBox->addRow(QStringLiteral("最后上报"), m_lblLast);
+    infoBox->addRow(QStringLiteral("当前值"), m_lblValue);
+    detailLayout->addLayout(infoBox);
+
+    auto* sliderRow = new QHBoxLayout;
+    sliderRow->addWidget(new QLabel(QStringLiteral("调节")));
+    m_valueSlider = new QSlider(Qt::Horizontal);
+    m_valueSlider->setRange(0, 100);
+    m_valueSlider->setValue(50);
+    sliderRow->addWidget(m_valueSlider, 1);
+    m_sliderLabel = new QLabel(QStringLiteral("50"));
+    m_sliderLabel->setMinimumWidth(40);
+    sliderRow->addWidget(m_sliderLabel);
+    detailLayout->addLayout(sliderRow);
+
+    auto* btnRow = new QHBoxLayout;
+    m_onBtn = new QPushButton(QStringLiteral("开灯"));
+    m_offBtn = new QPushButton(QStringLiteral("关灯"));
+    m_readBtn = new QPushButton(QStringLiteral("读取状态"));
+    btnRow->addWidget(m_onBtn);
+    btnRow->addWidget(m_offBtn);
+    btnRow->addWidget(m_readBtn);
+    btnRow->addStretch(1);
+    detailLayout->addLayout(btnRow);
+
+    m_lblAck = new QLabel(QStringLiteral("命令结果：-"));
+    m_lblAck->setWordWrap(true);
+    detailLayout->addWidget(m_lblAck);
+
+    m_chart = new ChartWidget;
+    detailLayout->addWidget(m_chart, 1);
+    m_tabs->addTab(detail, QStringLiteral("详情与控制"));
+
+    // 通信日志
+    m_logView = new QPlainTextEdit;
+    m_logView->setReadOnly(true);
+    m_logView->setMaximumBlockCount(600);
+    m_logView->setStyleSheet(QStringLiteral("font-family: Consolas, monospace;"));
+    m_tabs->addTab(m_logView, QStringLiteral("通信日志"));
+
+    // 事件与统计
+    auto* events = new QWidget;
+    auto* eventLayout = new QVBoxLayout(events);
+    auto* statRow = new QHBoxLayout;
+    m_statRx = new QLabel;
+    m_statTx = new QLabel;
+    m_statErr = new QLabel;
+    m_statRtt = new QLabel;
+    m_statPending = new QLabel;
+    for (QLabel* l : {m_statRx, m_statTx, m_statErr, m_statRtt, m_statPending}) {
+        l->setMinimumWidth(120);
+        statRow->addWidget(l);
+    }
+    statRow->addStretch(1);
+    eventLayout->addLayout(statRow);
+
+    m_eventTable = new QTableView;
+    m_eventTable->setModel(m_eventModel);
+    m_eventTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_eventTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_eventTable->horizontalHeader()->setStretchLastSection(true);
+    m_eventTable->verticalHeader()->setVisible(false);
+    eventLayout->addWidget(m_eventTable, 1);
+    m_tabs->addTab(events, QStringLiteral("事件与统计"));
+
+    // 手动报文
+    auto* manual = new QWidget;
+    auto* manualLayout = new QVBoxLayout(manual);
+    manualLayout->addWidget(new QLabel(QStringLiteral("直接手敲一行 JSON 报文，用于协议调试（例如构造缺字段的非法报文）")));
+    m_manualEdit = new QPlainTextEdit;
+    m_manualEdit->setPlaceholderText(QStringLiteral(
+        "{\"v\":1,\"type\":\"control\",\"device_id\":\"light-01\",\"seq\":2001,\"ts\":0,"
+        "\"payload\":{\"command\":\"set_brightness\",\"params\":{\"value\":60}}}"));
+    m_manualEdit->setStyleSheet(QStringLiteral("font-family: Consolas, monospace;"));
+    manualLayout->addWidget(m_manualEdit, 1);
+    auto* manualRow = new QHBoxLayout;
+    auto* templateBtn = new QPushButton(QStringLiteral("插入模板"));
+    auto* sendBtn = new QPushButton(QStringLiteral("发送报文"));
+    manualRow->addWidget(templateBtn);
+    manualRow->addWidget(sendBtn);
+    manualRow->addStretch(1);
+    manualLayout->addLayout(manualRow);
+    m_tabs->addTab(manual, QStringLiteral("手动报文"));
+
+    splitter->addWidget(m_tabs);
+    splitter->setStretchFactor(0, 3);
+    splitter->setStretchFactor(1, 4);
+    root->addWidget(splitter, 1);
+
+    setCentralWidget(central);
+
+    connect(m_connectBtn, &QPushButton::clicked, this, &MonitorWindow::onToggleConnect);
+    connect(m_recordBtn, &QPushButton::clicked, this, &MonitorWindow::onToggleRecord);
+    connect(exportBtn, &QPushButton::clicked, this, &MonitorWindow::onExportCsv);
+    connect(m_filterEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
+        m_proxy->setFilterFixedString(text);
+    });
+    connect(m_deviceTable->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+            &MonitorWindow::onDeviceSelectionChanged);
+    connect(m_valueSlider, &QSlider::sliderReleased, this, &MonitorWindow::onSliderReleased);
+    connect(m_valueSlider, &QSlider::valueChanged, this,
+            &MonitorWindow::onSliderValueChanged);
+    connect(m_onBtn, &QPushButton::clicked, this, &MonitorWindow::onSwitchOn);
+    connect(m_offBtn, &QPushButton::clicked, this, &MonitorWindow::onSwitchOff);
+    connect(m_readBtn, &QPushButton::clicked, this, &MonitorWindow::onReadState);
+    connect(templateBtn, &QPushButton::clicked, this, &MonitorWindow::onInsertTemplate);
+    connect(sendBtn, &QPushButton::clicked, this, &MonitorWindow::onSendManual);
+}
+
+void MonitorWindow::onToggleConnect()
+{
+    if (m_client->isConnected()) {
+        m_client->disconnectFrom();
+        return;
+    }
+    if (m_hostEdit->text().trimmed().isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("连接"), QStringLiteral("请填写主机地址"));
+        return;
+    }
+    m_client->connectTo(m_hostEdit->text().trimmed(), quint16(m_portSpin->value()));
+}
+
+void MonitorWindow::setConnectedUi(bool connected)
+{
+    m_connectBtn->setText(connected ? QStringLiteral("断开") : QStringLiteral("连接"));
+    m_hostEdit->setEnabled(!connected);
+    m_portSpin->setEnabled(!connected);
+}
+
+void MonitorWindow::onConnected()
+{
+    setConnectedUi(true);
+    raiseEvent(QStringLiteral("-"), QStringLiteral("INFO"), QStringLiteral("连接"),
+               QStringLiteral("已连接设备模拟器"));
+}
+
+void MonitorWindow::onDisconnected()
+{
+    setConnectedUi(false);
+    const int offline = m_deviceModel->markAllOffline();
+    if (offline > 0)
+        raiseEvent(QStringLiteral("-"), QStringLiteral("WARN"), QStringLiteral("断线"),
+                   QStringLiteral("%1 台设备转为离线").arg(offline));
+    updateStats();
+}
+
+void MonitorWindow::onStateChanged(const QString& text)
+{
+    statusBar()->showMessage(text);
+}
+
+void MonitorWindow::onReconnectScheduled(int delayMs)
+{
+    statusBar()->showMessage(QStringLiteral("连接断开，%1 ms 后自动重连").arg(delayMs), 3000);
+}
+
+void MonitorWindow::onFrame(const sh::Msg& msg, const QString& raw)
+{
+    ++m_rxCount;
+
+    switch (msg.type) {
+    case sh::MsgType::Register:
+        m_deviceModel->upsertRegister(msg);
+        m_db->upsertDevice(msg);
+        raiseEvent(msg.deviceId, QStringLiteral("INFO"), QStringLiteral("注册"),
+                   QStringLiteral("%1（%2）上线")
+                       .arg(msg.payload.value(QStringLiteral("name")).toString(),
+                            sh::devTypeName(
+                                msg.payload.value(QStringLiteral("dev_type")).toString())));
+        appendFrameLog(QStringLiteral("↓"), msg, raw);
+        break;
+
+    case sh::MsgType::Telemetry: {
+        const int srcRow = m_deviceModel->rowOf(msg.deviceId);
+        const QString devType =
+            srcRow >= 0 ? m_deviceModel->rowAt(srcRow)->devType : QString();
+        const double metric = msg.payload.value(sh::devTypeMetric(devType)).toDouble();
+
+        m_deviceModel->applyTelemetry(msg);
+        m_db->insertTelemetry(msg.deviceId, msg.seq, msg.ts, metric, msg.payload);
+
+        if (m_chart && m_chart->deviceId() == msg.deviceId)
+            m_chart->appendPoint(msg.ts, metric);
+
+        if (msg.deviceId == selectedDeviceId()) {
+            if (const DeviceRow* r = m_deviceModel->rowAt(m_deviceModel->rowOf(msg.deviceId))) {
+                m_lblValue->setText(r->valueText);
+                m_lblLast->setText(timeOf(r->lastTs));
+                m_lblOnline->setText(QStringLiteral("在线"));
+            }
+        }
+        appendFrameLog(QStringLiteral("↓"), msg, raw);
+        break;
+    }
+
+    case sh::MsgType::Heartbeat:
+        m_deviceModel->markOnline(msg.deviceId, msg.ts);
+        appendFrameLog(QStringLiteral("↓"), msg, raw);
+        break;
+
+    case sh::MsgType::Ack: {
+        const int code = msg.payload.value(QStringLiteral("code")).toInt();
+        const QString message = msg.payload.value(QStringLiteral("message")).toString();
+        resolvePending(msg.seq, code, message);
+        appendFrameLog(QStringLiteral("↓"), msg, raw);
+        if (msg.deviceId == selectedDeviceId() && m_detailHasDevice) {
+            m_lblAck->setText(QStringLiteral("命令结果：%1（seq=%2）")
+                                  .arg(code == 0 ? QStringLiteral("成功")
+                                                 : QStringLiteral("失败 %1").arg(message))
+                                  .arg(msg.seq));
+            if (const DeviceRow* r = m_deviceModel->rowAt(m_deviceModel->rowOf(msg.deviceId)))
+                m_lblValue->setText(r->valueText);
+        }
+        break;
+    }
+
+    case sh::MsgType::Error: {
+        ++m_errCount;
+        const int code = msg.payload.value(QStringLiteral("code")).toInt();
+        const QString detail = msg.payload.value(QStringLiteral("detail")).toString();
+        raiseEvent(msg.deviceId, QStringLiteral("ERROR"), QStringLiteral("错误码"),
+                   QStringLiteral("code=%1 %2").arg(code).arg(detail));
+        appendFrameLog(QStringLiteral("↓"), msg, raw);
+        break;
+    }
+
+    default:
+        appendFrameLog(QStringLiteral("↓"), msg, raw);
+        break;
+    }
+    updateStats();
+}
+
+void MonitorWindow::resolvePending(qint64 seq, int code, const QString& message)
+{
+    auto it = m_pending.find(seq);
+    if (it == m_pending.end())
+        return;
+
+    const PendingCmd cmd = *it;
+    m_pending.erase(it);
+
+    const qint64 rtt = QDateTime::currentMSecsSinceEpoch() - cmd.sentTs;
+    m_rttSum += rtt;
+    ++m_rttCount;
+
+    const QString result = code == 0 ? QStringLiteral("成功")
+                                     : QStringLiteral("失败:%1").arg(sh::errText(code));
+    m_db->insertCommand(cmd.deviceId, seq, cmd.sentTs, cmd.command, code, result, int(rtt));
+
+    if (code != 0) {
+        ++m_errCount;
+        raiseEvent(cmd.deviceId, code == int(sh::ErrCode::DeviceBusy) ? QStringLiteral("WARN")
+                                                                     : QStringLiteral("ERROR"),
+                   QStringLiteral("命令失败"),
+                   QStringLiteral("%1：%2").arg(cmd.command, message));
+    }
+}
+
+void MonitorWindow::onFrameSent(const QString& raw)
+{
+    ++m_txCount;
+    appendPlainLog(QStringLiteral("%1  ↑ %2").arg(nowText(), raw));
+    writeRecord(QStringLiteral("↑"), raw);
+    updateStats();
+}
+
+void MonitorWindow::onClientLog(const QString& text)
+{
+    appendPlainLog(QStringLiteral("%1  %2").arg(nowText(), text));
+}
+
+void MonitorWindow::appendFrameLog(const QString& arrow, const sh::Msg& msg,
+                                   const QString& raw)
+{
+    const bool isTraffic = msg.type == sh::MsgType::Telemetry
+                           || msg.type == sh::MsgType::Heartbeat;
+    if (m_onlyCmdCheck->isChecked() && isTraffic)
+        return;
+
+    appendPlainLog(QStringLiteral("%1  %2 %3 %4  %5")
+                       .arg(nowText(), arrow, msg.typeText, msg.deviceId, raw));
+    writeRecord(arrow, raw);
+}
+
+void MonitorWindow::appendPlainLog(const QString& text)
+{
+    m_logView->appendPlainText(text);
+}
+
+void MonitorWindow::raiseEvent(const QString& deviceId, const QString& level,
+                               const QString& kind, const QString& detail)
+{
+    const qint64 ts = QDateTime::currentMSecsSinceEpoch();
+    m_eventModel->addEvent(deviceId, level, kind, detail, ts);
+    m_db->insertEvent(deviceId, ts, level, kind, detail);
+}
+
+QString MonitorWindow::selectedDeviceId() const
+{
+    const QModelIndex idx = m_deviceTable->currentIndex();
+    if (!idx.isValid())
+        return {};
+    const QModelIndex src = m_proxy->mapToSource(idx);
+    return m_deviceModel->idAt(src.row());
+}
+
+void MonitorWindow::onDeviceSelectionChanged()
+{
+    const QString id = selectedDeviceId();
+    if (id.isEmpty()) {
+        m_detailHasDevice = false;
+        return;
+    }
+    const DeviceRow* row = m_deviceModel->rowAt(m_deviceModel->rowOf(id));
+    if (!row)
+        return;
+
+    m_detailHasDevice = true;
+    refreshDetail(*row);
+    m_chart->resetFor(id, row->devType);
+    m_chart->setPoints(m_db->recentTelemetry(id, 120));
+}
+
+void MonitorWindow::refreshDetail(const DeviceRow& row)
+{
+    m_loadingDetail = true;
+
+    m_lblId->setText(row.id);
+    m_lblType->setText(sh::devTypeName(row.devType));
+    m_lblOnline->setText(row.online ? QStringLiteral("在线") : QStringLiteral("离线"));
+    m_lblLast->setText(timeOf(row.lastTs));
+    m_lblValue->setText(row.valueText.isEmpty() ? QStringLiteral("-") : row.valueText);
+    m_lblAck->setText(QStringLiteral("命令结果：-"));
+
+    const bool isLight = row.devType == QLatin1String("light");
+    const bool isCurtain = row.devType == QLatin1String("curtain");
+
+    m_valueSlider->setEnabled(isLight || isCurtain);
+    m_onBtn->setEnabled(isLight);
+    m_offBtn->setEnabled(isLight);
+    m_readBtn->setEnabled(true);
+
+    if (isLight)
+        m_valueSlider->setValue(row.state.value(QStringLiteral("brightness")).toInt());
+    else if (isCurtain)
+        m_valueSlider->setValue(row.state.value(QStringLiteral("position")).toInt());
+    else
+        m_valueSlider->setValue(0);
+
+    m_sliderLabel->setText(QString::number(m_valueSlider->value()));
+
+    m_loadingDetail = false;
+}
+
+void MonitorWindow::onSliderValueChanged(int value)
+{
+    if (m_loadingDetail)
+        return;
+    m_sliderLabel->setText(QString::number(value));
+}
+
+void MonitorWindow::onSliderReleased()
+{
+    if (m_loadingDetail || !m_detailHasDevice)
+        return;
+    const QString id = selectedDeviceId();
+    const DeviceRow* row = m_deviceModel->rowAt(m_deviceModel->rowOf(id));
+    if (!row)
+        return;
+
+    if (row->devType == QLatin1String("light")) {
+        sendControl(id, QStringLiteral("set_brightness"),
+                    QJsonObject{{QStringLiteral("value"), m_valueSlider->value()}});
+    } else if (row->devType == QLatin1String("curtain")) {
+        sendControl(id, QStringLiteral("set_position"),
+                    QJsonObject{{QStringLiteral("value"), m_valueSlider->value()}});
+    }
+}
+
+void MonitorWindow::onSwitchOn()
+{
+    if (!m_detailHasDevice)
+        return;
+    sendControl(selectedDeviceId(), QStringLiteral("switch"),
+                QJsonObject{{QStringLiteral("on"), 1}});
+}
+
+void MonitorWindow::onSwitchOff()
+{
+    if (!m_detailHasDevice)
+        return;
+    sendControl(selectedDeviceId(), QStringLiteral("switch"),
+                QJsonObject{{QStringLiteral("on"), 0}});
+}
+
+void MonitorWindow::onReadState()
+{
+    if (!m_detailHasDevice)
+        return;
+    sendControl(selectedDeviceId(), QStringLiteral("get_state"), QJsonObject{});
+}
+
+void MonitorWindow::sendControl(const QString& deviceId, const QString& command,
+                                const QJsonObject& params)
+{
+    if (!m_client->isConnected()) {
+        statusBar()->showMessage(QStringLiteral("未连接设备模拟器，命令未发送"), 4000);
+        return;
+    }
+    if (deviceId.isEmpty())
+        return;
+
+    const qint64 seq = ++m_outSeq;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+    PendingCmd pending;
+    pending.deviceId = deviceId;
+    pending.command = command;
+    pending.sentTs = now;
+    m_pending.insert(seq, pending);
+
+    m_client->sendMsg(sh::makeControl(deviceId, seq, now, command, params));
+
+    QTimer::singleShot(3000, this, [this, seq]() {
+        auto it = m_pending.find(seq);
+        if (it == m_pending.end())
+            return;
+        const PendingCmd cmd = *it;
+        m_pending.erase(it);
+
+        ++m_errCount;
+        m_db->insertCommand(cmd.deviceId, seq, cmd.sentTs, cmd.command,
+                            int(sh::ErrCode::Timeout), QStringLiteral("超时无应答"), -1);
+        raiseEvent(cmd.deviceId, QStringLiteral("ERROR"), QStringLiteral("超时"),
+                   QStringLiteral("命令 %1 3 秒内无应答").arg(cmd.command));
+        if (m_detailHasDevice)
+            m_lblAck->setText(QStringLiteral("命令结果：超时无应答（seq=%1）").arg(seq));
+        updateStats();
+    });
+
+    updateStats();
+}
+
+void MonitorWindow::onWatchdog()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (int row = 0; row < m_deviceModel->rowCount(); ++row) {
+        const DeviceRow* r = m_deviceModel->rowAt(row);
+        if (!r || !r->online || r->lastTs <= 0)
+            continue;
+        if (now - r->lastTs > 10000) {
+            const QString id = r->id;
+            if (m_deviceModel->markOffline(id)) {
+                raiseEvent(id, QStringLiteral("WARN"), QStringLiteral("离线"),
+                           QStringLiteral("超过 10 秒未收到心跳或遥测"));
+                if (id == selectedDeviceId())
+                    m_lblOnline->setText(QStringLiteral("离线"));
+            }
+        }
+    }
+}
+
+void MonitorWindow::updateStats()
+{
+    const int online = m_deviceModel->onlineCount();
+    const int total = m_deviceModel->rowCount();
+    m_statRx->setText(QStringLiteral("接收 %1 帧").arg(m_rxCount));
+    m_statTx->setText(QStringLiteral("发送 %1 帧").arg(m_txCount));
+    m_statErr->setText(QStringLiteral("异常 %1 次").arg(m_errCount));
+    const QString rtt = m_rttCount > 0 ? QString::number(double(m_rttSum) / m_rttCount, 'f', 0)
+                                       : QStringLiteral("-");
+    m_statRtt->setText(QStringLiteral("平均往返 %1 ms").arg(rtt));
+    m_statPending->setText(QStringLiteral("在途命令 %1 条").arg(m_pending.size()));
+    statusBar()->showMessage(QStringLiteral("在线设备 %1 / %2 · 数据库 %3")
+                                 .arg(online)
+                                 .arg(total)
+                                 .arg(m_db->path()));
+}
+
+void MonitorWindow::onExportCsv()
+{
+    const QString defaultName = QDir::homePath() + QStringLiteral("/telemetry.csv");
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("导出遥测数据"),
+                                                      defaultName,
+                                                      QStringLiteral("CSV (*.csv)"));
+    if (path.isEmpty())
+        return;
+    QString error;
+    if (!m_db->exportCsv(path, &error)) {
+        QMessageBox::warning(this, QStringLiteral("导出失败"), error);
+        return;
+    }
+    statusBar()->showMessage(QStringLiteral("已导出 %1 条遥测记录").arg(m_db->telemetryCount()),
+                             5000);
+}
+
+void MonitorWindow::onToggleRecord()
+{
+    if (m_recordFile) {
+        m_recordFile->flush();
+        m_recordFile->close();
+        delete m_recordFile;
+        m_recordFile = nullptr;
+        m_recordBtn->setText(QStringLiteral("开始录制"));
+        appendPlainLog(QStringLiteral("%1  ■ 录制已停止").arg(nowText()));
+        return;
+    }
+
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                        + QStringLiteral("/records");
+    QDir().mkpath(dir);
+    const QString name = QStringLiteral("rec-%1.jsonl")
+                             .arg(QDateTime::currentDateTime().toString(
+                                 QStringLiteral("yyyyMMdd-HHmmss")));
+    m_recordFile = new QFile(dir + QLatin1Char('/') + name);
+    if (!m_recordFile->open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, QStringLiteral("录制"), m_recordFile->errorString());
+        delete m_recordFile;
+        m_recordFile = nullptr;
+        m_recordBtn->setChecked(false);
+        return;
+    }
+    m_recordBtn->setText(QStringLiteral("停止录制"));
+    appendPlainLog(QStringLiteral("%1  ● 开始录制：%2").arg(nowText(), name));
+}
+
+void MonitorWindow::writeRecord(const QString& direction, const QString& raw)
+{
+    if (!m_recordFile || !m_recordFile->isOpen())
+        return;
+    const QString line = QStringLiteral("%1 %2 %3\n")
+                             .arg(QDateTime::currentDateTime().toString(
+                                 Qt::ISODateWithMs),
+                                  direction, raw);
+    m_recordFile->write(line.toUtf8());
+}
+
+void MonitorWindow::onInsertTemplate()
+{
+    const QString id = selectedDeviceId().isEmpty() ? QStringLiteral("light-01")
+                                                   : selectedDeviceId();
+    const sh::Msg msg = sh::makeControl(id, m_outSeq + 1, QDateTime::currentMSecsSinceEpoch(),
+                                        QStringLiteral("set_brightness"),
+                                        QJsonObject{{QStringLiteral("value"), 60}});
+    m_manualEdit->setPlainText(QString::fromUtf8(sh::toFrame(msg)).trimmed());
+}
+
+void MonitorWindow::onSendManual()
+{
+    const QString text = m_manualEdit->toPlainText().trimmed();
+    if (text.isEmpty())
+        return;
+
+    sh::Msg msg;
+    QString error;
+    if (!sh::parseFrame(text.toUtf8(), &msg, &error)) {
+        QMessageBox::warning(this, QStringLiteral("报文不合法"),
+                             QStringLiteral("%1\n\n可以故意发一条缺字段的报文，观察设备端如何回复 error。")
+                                 .arg(error));
+        return;
+    }
+    m_client->sendMsg(msg);
+}
