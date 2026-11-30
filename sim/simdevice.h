@@ -91,6 +91,7 @@ private:
     qint64 m_seq = 0;
     qint64 m_lastReportTs = 0;
     double m_metric = 50.0;
+    double m_base = 50.0; // 数据规则围绕它波动：命令改值后基准跟着走
     double m_phase = 0.0;
     double m_step = 0.0;
 

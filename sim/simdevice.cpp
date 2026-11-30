@@ -50,6 +50,7 @@ SimDevice::SimDevice(const QString& id, const QString& devType, const QString& n
     : QObject(parent), m_id(id), m_devType(devType), m_name(name), m_room(room)
 {
     m_metric = baseFor(m_devType);
+    m_base = m_metric;
     if (m_devType == QLatin1String("sensor"))
         m_amplitude = 1.2;
     else if (m_devType == QLatin1String("aircon"))
@@ -135,7 +136,7 @@ void SimDevice::onReportTick()
     if (!m_power && metricGatedByPower(m_devType))
         m_metric = 0.0;
     else
-        m_metric = nextMetric(baseFor(m_devType));
+        m_metric = nextMetric(m_base);
     recomputeState();
     m_lastReportTs = QDateTime::currentMSecsSinceEpoch();
     emitMsg(sh::makeTelemetry(m_id, ++m_seq, m_lastReportTs, m_state));
@@ -279,6 +280,8 @@ void SimDevice::applyCommand(const QString& command, const QJsonObject& params, 
         *message = QStringLiteral("未知命令 %1").arg(command);
         return;
     }
+    // 命令生效后把基准挪到新值，后续上报围绕新值波动，而不是被默认基准拉回去。
+    m_base = m_metric;
     recomputeState();
     emit stateChanged();
 }
