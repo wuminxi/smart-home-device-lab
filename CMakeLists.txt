@@ -15,6 +15,15 @@ add_library(shcommon STATIC
 target_include_directories(shcommon PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(shcommon PUBLIC Qt6::Core Qt6::Network)
 
+qt_add_executable(sim WIN32
+    sim/main.cpp
+    sim/simdevice.h      sim/simdevice.cpp
+    sim/devicemanager.h  sim/devicemanager.cpp
+    sim/simserver.h      sim/simserver.cpp
+    sim/simwindow.h      sim/simwindow.cpp
+)
+target_link_libraries(sim PRIVATE shcommon Qt6::Widgets Qt6::Network)
+
 enable_testing()
 add_executable(proto_test tests/proto_test.cpp)
 target_link_libraries(proto_test PRIVATE shcommon)
