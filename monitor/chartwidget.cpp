@@ -37,6 +37,10 @@ ChartWidget::ChartWidget(QWidget* parent) : QWidget(parent)
     m_view->setRenderHint(QPainter::Antialiasing);
     m_view->setMinimumHeight(180);
 
+    // 空状态也给出明确标题和时间范围，避免出现 1970-01-01 08:00:00 这类无意义刻度。
+    m_chart->setTitle(QStringLiteral("选择设备后显示曲线"));
+    m_axisX->setRange(QDateTime::currentDateTime().addSecs(-60), QDateTime::currentDateTime());
+
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(m_view);

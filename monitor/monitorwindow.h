@@ -66,6 +66,7 @@ private:
     void appendFrameLog(const QString& arrow, const sh::Msg& msg, const QString& raw);
     void appendPlainLog(const QString& text);
     void updateStats();
+    void selectFirstIfNone();
     void refreshDetail(const DeviceRow& row);
     void sendControl(const QString& deviceId, const QString& command, const QJsonObject& params);
     void resolvePending(qint64 seq, int code, const QString& message);

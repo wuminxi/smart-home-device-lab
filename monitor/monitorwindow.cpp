@@ -316,6 +316,7 @@ void MonitorWindow::onFrame(const sh::Msg& msg, const QString& raw)
                             sh::devTypeName(
                                 msg.payload.value(QStringLiteral("dev_type")).toString())));
         appendFrameLog(QStringLiteral("↓"), msg, raw);
+        selectFirstIfNone();
         break;
 
     case sh::MsgType::Telemetry: {
@@ -468,6 +469,16 @@ void MonitorWindow::onDeviceSelectionChanged()
     refreshDetail(*row);
     m_chart->resetFor(id, row->devType);
     m_chart->setPoints(m_db->recentTelemetry(id, 120));
+}
+
+void MonitorWindow::selectFirstIfNone()
+{
+    // 首个设备注册进来时自动选中，避免右侧详情/曲线一直空白。
+    if (m_deviceTable->currentIndex().isValid())
+        return;
+    if (m_proxy->rowCount() <= 0)
+        return;
+    m_deviceTable->selectRow(0);
 }
 
 void MonitorWindow::refreshDetail(const DeviceRow& row)
