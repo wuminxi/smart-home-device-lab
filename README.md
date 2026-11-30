@@ -1,0 +1,87 @@
+# 智能家居设备模拟器与可视化调试平台
+
+《Qt 应用程序开发》课程设计 · 2026 秋季学期 · 东莞理工学院
+
+一个"两端 + 一条真实 TCP 链路"的物联网调试平台：**左端伪造设备，右端监控与下发命令**，全部报文走 `127.0.0.1:9527` 的行分隔 JSON 协议，不存在"界面里直接改控件"的捷径。
+
+## 它解决什么问题
+
+调试智能家居客户端时，真实设备不够用：想测 10 台灯同时上报、想测设备掉线、想测应答超时，都不好复现。
+本项目把设备端做成可配置的模拟器，可以随时造设备、调上报周期、改数据规则、让设备"离线"或"假装收不到命令"，从而在没有硬件的情况下验证完整的通信链路。
+
+## 工程结构
+
+```
+SmartHomeDeviceLab/
+├── common/          两端共用的协议层
+│   ├── protocol.*   报文结构、序列化、校验、错误码
+│   ├── framer.*     行协议分帧器（处理粘包/半包）
+│   └── applog.*     把 qDebug 落到日志文件
+├── sim/             设备模拟器（可执行程序 1）
+│   ├── simdevice.*     虚拟设备：状态、数据生成规则、命令应答行为
+│   ├── devicemanager.* 设备池
+│   ├── simserver.*     QTcpServer，注册广播与命令路由
+│   └── simwindow.*     模拟器界面
+├── monitor/         监控调试台（可执行程序 2）
+│   ├── monitorclient.* 连接管理、自动重连
+│   ├── devicemodel.*   设备列表 TableModel
+│   ├── eventmodel.*    异常事件 Model
+│   ├── dbmanager.*     SQLite 持久化与 CSV 导出
+│   ├── chartwidget.*   Qt Charts 实时曲线
+│   └── monitorwindow.* 主界面
+├── tests/proto_test.cpp  协议层单元测试（18 项断言）
+├── tools/smoke_client.py 协议冒烟客户端
+└── docs/                 协议文档与测试用例
+```
+
+## 构建
+
+环境：Qt 6.11.2 (mingw_64)、CMake 3.21+、MinGW 13.1。
+
+**方式一：Qt Creator**
+打开根目录的 `CMakeLists.txt`，选择 Qt 6.11.2 MinGW 套件，构建 `sim` 和 `monitor` 两个目标。
+
+**方式二：命令行**
+
+```powershell
+cmake -S . -B build -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_PREFIX_PATH=C:\Qt\6.11.2\mingw_64
+cmake --build build
+```
+
+## 运行
+
+1. 先启动 **sim.exe**，默认在 9527 端口监听，界面里已有 3 台示例设备。
+2. 再启动 **monitor.exe**，启动 1.2 秒后自动连 `127.0.0.1:9527`，设备列表会依次亮起。
+3. 在监控端选中设备 → 「详情与控制」拖动亮度滑块 / 点开灯关灯 → 模拟器日志出现 `↓ 收到命令`、`↑ ack`，监控端显示往返时延。
+
+演示异常场景的三个开关都在模拟器界面右侧：
+- **应答模式设「不应答(测超时)」** → 监控端 3 秒后标记命令超时；
+- **应答模式设「NAK」** → 收到失败应答与错误事件；
+- **点「模拟断线」** → 客户端被踢下线，监控端 3 秒后自动重连。
+
+## 数据与日志位置
+
+| 内容 | 路径 |
+| --- | --- |
+| 遥测数据库 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\monitor.db` |
+| 报文录制文件 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\records\rec-*.jsonl` |
+| 运行日志 | `%APPDATA%\DGUT-SE-2024\SmartHomeXxx\logs\*.log` |
+
+## 测试
+
+```powershell
+ctest --test-dir build --output-on-failure
+python tools\smoke_client.py     # 需要先启动 sim.exe
+```
+
+## 已知限制
+
+- 设备配置不落盘，模拟器重启后回到 3 台示例设备；
+- 录制能力只做"录"，回放作为后续计划；
+- 未实现 MQTT 与串口接入，通信方式固定为 TCP。
+
+## 协议
+
+见 [docs/protocol.md](docs/protocol.md)。
