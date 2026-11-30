@@ -69,11 +69,25 @@ cmake --build build
 | 报文录制文件 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\records\rec-*.jsonl` |
 | 运行日志 | `%APPDATA%\DGUT-SE-2024\SmartHomeXxx\logs\*.log` |
 
+## 界面
+
+两端联调时的实际界面（`--shot` 参数自动抓取，见下节）：
+
+![模拟器](docs/screenshots/sim-window.png)
+
+![监控端](docs/screenshots/monitor-window.png)
+
 ## 测试
 
 ```powershell
 ctest --test-dir build --output-on-failure
 python tools\smoke_client.py     # 需要先启动 sim.exe
+```
+
+两个程序都支持 `--shot <png 路径>`：启动后延时把窗口渲染成 PNG，用于报告取证，不必依赖桌面截图。
+
+```powershell
+.\build\sim.exe --shot docs\screenshots\sim-window.png
 ```
 
 ## 已知限制
