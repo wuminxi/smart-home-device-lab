@@ -46,6 +46,11 @@ SimWindow::SimWindow(DeviceManager* manager, SimServer* server, QWidget* parent)
     connect(m_manager, &DeviceManager::deviceAdded, this, [this](SimDevice* dev) {
         connect(dev, &SimDevice::logMessage, this, &SimWindow::appendLog);
     });
+    // main 里提前建好的设备不会触发 deviceAdded，这里补接一次，否则启动后日志区是空的。
+    for (SimDevice* dev : m_manager->devices()) {
+        connect(dev, &SimDevice::logMessage, this, &SimWindow::appendLog,
+                Qt::UniqueConnection);
+    }
     connect(m_server, &SimServer::logMessage, this, &SimWindow::appendLog);
     connect(m_server, &SimServer::clientCountChanged, this, [this](int n) {
         m_statusLabel->setText(QStringLiteral("已连接监控端：%1 台客户端 · 虚拟设备 %2 台")
