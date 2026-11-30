@@ -29,13 +29,15 @@ int main(int argc, char** argv)
 
     DeviceManager manager;
     SimServer server(&manager);
-    SimWindow window(&manager, &server);
 
+    // 先占住端口再建界面：界面初始化（表格、字体、样式）耗时几百毫秒到数秒，
+    // 若放在监听之后，脚本或监控端在窗口还没画完时连过来会拿到 ConnectionRefused。
     QString listenError;
     const quint16 port = quint16(parser.value(portOption).toUShort());
     if (!server.start(port, &listenError))
         qWarning() << "listen failed:" << listenError;
 
+    SimWindow window(&manager, &server);
     window.show();
 
     if (parser.isSet(shotOption)) {
