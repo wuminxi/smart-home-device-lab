@@ -28,6 +28,9 @@ int main(int argc, char** argv)
     parser.process(app);
 
     DeviceManager manager;
+    // 设备清单要在监听之前就备好：否则客户端可能比界面先连进来，
+    // 那一瞬间设备池还是空的，注册广播推不出去。
+    manager.seedDefaults();
     SimServer server(&manager);
 
     // 先占住端口再建界面：界面初始化（表格、字体、样式）耗时几百毫秒到数秒，
@@ -47,6 +50,10 @@ int main(int argc, char** argv)
             qInfo() << "shot:" << path << (ok ? "ok" : "failed");
         });
     }
+
+    // 建界面期间事件循环还没跑起来，已排队进来的客户端要等到 exec 才会被 accept。
+    // 这里先处理一轮事件，把注册广播立刻推出去，脚本连上就能拿到设备清单。
+    QApplication::processEvents();
 
     return app.exec();
 }
