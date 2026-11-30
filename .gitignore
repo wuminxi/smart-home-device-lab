@@ -1,0 +1,13 @@
+build/
+build-*/
+release/
+*.user
+*.autosave
+CMakeLists.txt.user*
+*.log
+*.db
+*.db-journal
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
