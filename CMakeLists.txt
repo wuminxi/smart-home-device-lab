@@ -9,6 +9,7 @@ qt_standard_project_setup()
 
 add_library(shcommon STATIC
     common/protocol.h   common/protocol.cpp
+    common/devicespec.h common/devicespec.cpp
     common/framer.h     common/framer.cpp
     common/applog.h     common/applog.cpp
 )

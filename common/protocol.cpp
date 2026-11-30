@@ -1,5 +1,7 @@
 #include "common/protocol.h"
 
+#include "common/devicespec.h"
+
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -174,66 +176,82 @@ bool parseFrame(const QByteArray& frame, Msg* out, QString* error)
 
 QString devTypeName(const QString& devType)
 {
-    if (devType == QLatin1String("light")) return QStringLiteral("灯具");
-    if (devType == QLatin1String("curtain")) return QStringLiteral("窗帘");
-    if (devType == QLatin1String("sensor")) return QStringLiteral("传感器");
-    if (devType == QLatin1String("aircon")) return QStringLiteral("空调");
-    if (devType == QLatin1String("plug")) return QStringLiteral("插座");
-    if (devType == QLatin1String("lock")) return QStringLiteral("门锁");
-    if (devType == QLatin1String("fan")) return QStringLiteral("风扇");
+    if (const sh::DeviceSpec* spec = specOf(devType))
+        return spec->label;
     return QStringLiteral("未知(%1)").arg(devType);
 }
 
 QString devTypeMetric(const QString& devType)
 {
-    if (devType == QLatin1String("light")) return QStringLiteral("brightness");
-    if (devType == QLatin1String("curtain")) return QStringLiteral("position");
-    if (devType == QLatin1String("sensor")) return QStringLiteral("temperature");
-    if (devType == QLatin1String("aircon")) return QStringLiteral("target_temp");
-    if (devType == QLatin1String("plug")) return QStringLiteral("watt");
-    if (devType == QLatin1String("lock")) return QStringLiteral("battery");
-    if (devType == QLatin1String("fan")) return QStringLiteral("speed");
+    if (const sh::DeviceSpec* spec = specOf(devType))
+        return spec->metricKey;
     return QStringLiteral("value");
 }
 
+namespace {
+
+QString num(const QJsonObject& state, const char* key, int decimals)
+{
+    return QString::number(state.value(QString::fromUtf8(key)).toDouble(), 'f', decimals);
+}
+
+bool isOn(const QJsonObject& state)
+{
+    return state.value(QStringLiteral("power")).toInt() != 0;
+}
+
+const QString kOff = QStringLiteral("关闭");
+
+} // namespace
+
 QString stateSummary(const QString& devType, const QJsonObject& state)
 {
-    if (devType == QLatin1String("light")) {
-        if (state.value(QStringLiteral("power")).toInt() == 0)
-            return QStringLiteral("关闭");
-        return QStringLiteral("开 · 亮度 %1%")
-            .arg(state.value(QStringLiteral("brightness")).toInt());
-    }
+    if (devType == QLatin1String("light"))
+        return isOn(state) ? QStringLiteral("开 · 亮度 %1%").arg(num(state, "brightness", 0))
+                           : kOff;
     if (devType == QLatin1String("curtain"))
-        return QStringLiteral("开度 %1%").arg(state.value(QStringLiteral("position")).toInt());
+        return QStringLiteral("开度 %1%").arg(num(state, "position", 0));
     if (devType == QLatin1String("sensor"))
         return QStringLiteral("%1℃ / 湿度 %2%")
-            .arg(state.value(QStringLiteral("temperature")).toDouble(), 0, 'f', 1)
-            .arg(state.value(QStringLiteral("humidity")).toInt());
-    if (devType == QLatin1String("aircon")) {
-        if (state.value(QStringLiteral("power")).toInt() == 0)
-            return QStringLiteral("关闭");
-        return QStringLiteral("%1℃ · %2")
-            .arg(state.value(QStringLiteral("target_temp")).toInt())
-            .arg(state.value(QStringLiteral("mode")).toString());
-    }
-    if (devType == QLatin1String("plug")) {
-        if (state.value(QStringLiteral("power")).toInt() == 0)
-            return QStringLiteral("关闭");
-        return QStringLiteral("功率 %1W")
-            .arg(state.value(QStringLiteral("watt")).toDouble(), 0, 'f', 0);
-    }
+            .arg(num(state, "temperature", 1), num(state, "humidity", 0));
+    if (devType == QLatin1String("aircon"))
+        return isOn(state) ? QStringLiteral("%1℃ · %2")
+                                 .arg(num(state, "target_temp", 0),
+                                      state.value(QStringLiteral("mode")).toString())
+                           : kOff;
+    if (devType == QLatin1String("plug"))
+        return isOn(state) ? QStringLiteral("功率 %1W").arg(num(state, "watt", 0)) : kOff;
     if (devType == QLatin1String("lock"))
         return state.value(QStringLiteral("locked")).toInt() != 0
-                   ? QStringLiteral("已上锁 · 电量 %1%")
-                         .arg(state.value(QStringLiteral("battery")).toInt())
-                   : QStringLiteral("已解锁 · 电量 %1%")
-                         .arg(state.value(QStringLiteral("battery")).toInt());
-    if (devType == QLatin1String("fan")) {
-        if (state.value(QStringLiteral("power")).toInt() == 0)
-            return QStringLiteral("关闭");
-        return QStringLiteral("风速 %1%").arg(state.value(QStringLiteral("speed")).toInt());
-    }
+                   ? QStringLiteral("已上锁 · 电量 %1%").arg(num(state, "battery", 0))
+                   : QStringLiteral("已解锁 · 电量 %1%").arg(num(state, "battery", 0));
+    if (devType == QLatin1String("fan"))
+        return isOn(state) ? QStringLiteral("风速 %1%").arg(num(state, "speed", 0)) : kOff;
+
+    if (devType == QLatin1String("tv") || devType == QLatin1String("speaker"))
+        return isOn(state) ? QStringLiteral("音量 %1%").arg(num(state, "volume", 0)) : kOff;
+    if (devType == QLatin1String("washer") || devType == QLatin1String("dishwasher"))
+        return isOn(state) ? QStringLiteral("进度 %1%").arg(num(state, "progress", 0)) : kOff;
+    if (devType == QLatin1String("waterdispenser"))
+        return isOn(state) ? QStringLiteral("%1℃ 水温").arg(num(state, "temperature", 0)) : kOff;
+    if (devType == QLatin1String("heater"))
+        return isOn(state) ? QStringLiteral("%1℃ 取暖").arg(num(state, "temperature", 0)) : kOff;
+    if (devType == QLatin1String("toilet"))
+        return isOn(state) ? QStringLiteral("座温 %1℃").arg(num(state, "seat_temp", 1)) : kOff;
+    if (devType == QLatin1String("coffee"))
+        return isOn(state) ? QStringLiteral("%1℃ 冲煮").arg(num(state, "temperature", 0)) : kOff;
+    if (devType == QLatin1String("airpurifier"))
+        return isOn(state)
+                   ? QStringLiteral("风速 %1% · PM2.5 %2")
+                         .arg(num(state, "speed", 0), num(state, "pm25", 0))
+                   : kOff;
+    if (devType == QLatin1String("dryingrack"))
+        return QStringLiteral("高度 %1%").arg(num(state, "position", 0));
+    if (devType == QLatin1String("purifier"))
+        return isOn(state) ? QStringLiteral("TDS %1").arg(num(state, "tds", 0)) : kOff;
+    if (devType == QLatin1String("projector"))
+        return isOn(state) ? QStringLiteral("亮度 %1%").arg(num(state, "brightness", 0)) : kOff;
+
     return QStringLiteral("-");
 }
 
