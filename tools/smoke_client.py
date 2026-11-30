@@ -10,6 +10,10 @@ import time
 HOST = "127.0.0.1"
 PORT = 9527
 
+# 示例清单按真实户型铺：四室两厅两卫一厨一阳台，19 类设备共 37 台
+EXPECTED_DEVS = 37
+EXPECTED_TYPES = 19
+
 
 class Client:
     def __init__(self, host=HOST, port=PORT):
@@ -64,8 +68,11 @@ def main():
     if "telemetry" not in types:
         print("    FAIL: 未收到 telemetry")
         ok = False
-    if len(regs) != 8:
-        print(f"    FAIL: 期望 8 台示例设备，实际 {len(regs)} 台")
+    if len(regs) != EXPECTED_DEVS:
+        print(f"    FAIL: 期望 {EXPECTED_DEVS} 台示例设备，实际 {len(regs)} 台")
+        ok = False
+    if len(dev_types) != EXPECTED_TYPES:
+        print(f"    FAIL: 期望 {EXPECTED_TYPES} 种设备类型，实际 {len(dev_types)} 种")
         ok = False
 
     # 用 light-02 校验"设了就准"：它是固定值规则，不会被随机抖动掩盖。
@@ -101,12 +108,18 @@ def main():
     if code != 6:
         ok = False
 
-    # [5] 新增的空调/风扇/门锁/插座各下发一条对应命令
+    # [5] 空调/风扇/门锁/插座，以及这一轮新增的电视机、投影仪、净水器、咖啡机等
     cases = [
         ("aircon-01", "set_temperature", {"value": 29}, 104, "target_temp", 29, 29),
         ("fan-01", "set_speed", {"value": 40}, 105, "speed", 30, 50),
         ("lock-01", "set_lock", {"locked": 0}, 106, "locked", 0, 0),
         ("plug-01", "switch", {"on": 0}, 107, "watt", 0, 0),
+        ("tv-01", "set_volume", {"value": 20}, 108, "volume", 20, 20),
+        ("projector-01", "set_brightness", {"value": 70}, 109, "brightness", 70, 70),
+        ("dryingrack-01", "set_position", {"value": 90}, 110, "position", 90, 90),
+        # 咖啡机是正弦规则，命令值会被 ±1℃ 的波动盖住，所以给一点容差
+        ("coffee-01", "set_temperature", {"value": 88}, 111, "temperature", 87, 89),
+        ("dishwasher-01", "set_progress", {"value": 15}, 112, "progress", 15, 15),
     ]
     for dev, cmd, params, seq, key, lo, hi in cases:
         c.send_cmd(dev, cmd, params, seq)
