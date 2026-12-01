@@ -708,7 +708,7 @@ void MonitorWindow::buildAlarmPage()
     m_limitTable->setColumnWidth(0, 180);
     m_limitTable->setColumnWidth(1, 110);
     m_limitTable->setColumnWidth(2, 110);
-    m_limitTable->setMaximumHeight(260);
+    m_limitTable->setFixedHeight(292);
     layout->addWidget(m_limitTable);
 
     layout->addWidget(new QLabel(QStringLiteral("告警记录")));
