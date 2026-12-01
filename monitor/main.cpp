@@ -28,6 +28,12 @@ int main(int argc, char** argv)
                                    QStringLiteral("启动后弹出指定设备的状态卡片（演示与截图用）"),
                                    QStringLiteral("device_id"));
     parser.addOption(popupOption);
+
+    // 演示/取证用：启动后切到指定页签（0 户型看板 / 2 场景联动 / 3 事件与统计 …）
+    QCommandLineOption tabOption(QStringLiteral("tab"),
+                                 QStringLiteral("启动后切到指定页签下标（演示与截图用）"),
+                                 QStringLiteral("index"));
+    parser.addOption(tabOption);
     parser.process(app);
 
     DbManager db;
@@ -56,6 +62,11 @@ int main(int argc, char** argv)
     if (parser.isSet(popupOption)) {
         const QString id = parser.value(popupOption);
         QTimer::singleShot(9000, &window, [&window, id]() { window.openDevicePopup(id); });
+    }
+
+    if (parser.isSet(tabOption)) {
+        const int index = parser.value(tabOption).toInt();
+        QTimer::singleShot(3000, &window, [&window, index]() { window.showTab(index); });
     }
 
     return app.exec();

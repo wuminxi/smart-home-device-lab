@@ -33,6 +33,7 @@ qt_add_executable(monitor WIN32
     monitor/dbmanager.h       monitor/dbmanager.cpp
     monitor/chartwidget.h     monitor/chartwidget.cpp
     monitor/floorplanwidget.h monitor/floorplanwidget.cpp
+    monitor/rulesengine.h     monitor/rulesengine.cpp
     monitor/monitorwindow.h   monitor/monitorwindow.cpp
 )
 target_link_libraries(monitor PRIVATE shcommon Qt6::Widgets Qt6::Network Qt6::Sql Qt6::Charts)

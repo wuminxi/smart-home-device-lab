@@ -9,9 +9,12 @@
 #include "monitor/monitorclient.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -30,6 +33,7 @@
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTableView>
+#include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -56,6 +60,10 @@ MonitorWindow::MonitorWindow(MonitorClient* client, DbManager* db, QWidget* pare
     m_proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
     m_proxy->setFilterKeyColumn(-1);
 
+    // 场景联动规则从 JSON 载入；文件不存在时引擎自己铺示例规则
+    m_rules = new RulesEngine(this);
+    m_rules->load();
+
     buildUi();
 
     connect(m_client, &MonitorClient::connected, this, &MonitorWindow::onConnected);
@@ -66,6 +74,7 @@ MonitorWindow::MonitorWindow(MonitorClient* client, DbManager* db, QWidget* pare
     connect(m_client, &MonitorClient::stateChanged, this, &MonitorWindow::onStateChanged);
     connect(m_client, &MonitorClient::reconnectScheduled, this,
             &MonitorWindow::onReconnectScheduled);
+    connect(m_rules, &RulesEngine::changed, this, &MonitorWindow::refreshRuleTable);
 
     auto* watchdog = new QTimer(this);
     watchdog->setInterval(1000);
@@ -212,6 +221,9 @@ void MonitorWindow::buildUi()
     detailLayout->addWidget(m_chart, 1);
     m_tabs->addTab(detail, QStringLiteral("详情与控制"));
 
+    // 场景联动：条件成立自动下发动作，规则可增删与启停
+    buildRulePage();
+
     // 通信日志
     m_logView = new QPlainTextEdit;
     m_logView->setReadOnly(true);
@@ -291,6 +303,367 @@ void MonitorWindow::buildUi()
         selectDeviceInTable(id);
         showDevicePopup(id);
     });
+}
+
+QString MonitorWindow::deviceLabel(const QString& id) const
+{
+    const int row = m_deviceModel->rowOf(id);
+    if (row < 0)
+        return id;
+    const DeviceRow* r = m_deviceModel->rowAt(row);
+    if (!r)
+        return id;
+    return QStringLiteral("%1（%2 · %3）").arg(r->name, r->id, r->room);
+}
+
+QStringList MonitorWindow::metricsFor(const QString& devType) const
+{
+    // 规则判定只认数值指标：开关、锁状态、以及规格表里的主指标
+    QStringList metrics;
+    const sh::DeviceSpec* spec = sh::specOf(devType);
+    if (!spec)
+        return metrics;
+    if (spec->switchable)
+        metrics << QStringLiteral("power");
+    if (devType == QLatin1String("lock"))
+        metrics << QStringLiteral("locked");
+    metrics << spec->metricKey;
+    if (devType == QLatin1String("sensor"))
+        metrics << QStringLiteral("humidity");
+    return metrics;
+}
+
+void MonitorWindow::buildRulePage()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+
+    auto* bar = new QHBoxLayout;
+    auto* hint = new QLabel(
+        QStringLiteral("条件全部成立时自动下发动作；冷却期内同一规则不会重复触发，命中记录写在「事件与统计」"));
+    hint->setStyleSheet(QStringLiteral("color:#5f6368;"));
+    bar->addWidget(hint, 1);
+    auto* addBtn = new QPushButton(QStringLiteral("新建规则"));
+    auto* delBtn = new QPushButton(QStringLiteral("删除选中"));
+    auto* toggleBtn = new QPushButton(QStringLiteral("启用 / 停用"));
+    bar->addWidget(addBtn);
+    bar->addWidget(delBtn);
+    bar->addWidget(toggleBtn);
+    layout->addLayout(bar);
+
+    m_ruleTable = new QTableWidget(0, 6);
+    m_ruleTable->setHorizontalHeaderLabels({QStringLiteral("启用"), QStringLiteral("规则"),
+                                            QStringLiteral("条件"), QStringLiteral("动作"),
+                                            QStringLiteral("冷却"), QStringLiteral("最近触发")});
+    m_ruleTable->horizontalHeader()->setStretchLastSection(true);
+    m_ruleTable->verticalHeader()->setVisible(false);
+    m_ruleTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_ruleTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_ruleTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_ruleTable->setColumnWidth(0, 48);
+    m_ruleTable->setColumnWidth(1, 160);
+    m_ruleTable->setColumnWidth(2, 220);
+    m_ruleTable->setColumnWidth(3, 240);
+    m_ruleTable->setColumnWidth(4, 70);
+    layout->addWidget(m_ruleTable, 1);
+
+    m_ruleStat = new QLabel;
+    m_ruleStat->setStyleSheet(QStringLiteral("color:#5f6368;"));
+    layout->addWidget(m_ruleStat);
+
+    connect(addBtn, &QPushButton::clicked, this, &MonitorWindow::onNewRule);
+    connect(delBtn, &QPushButton::clicked, this, &MonitorWindow::onDeleteRule);
+    connect(toggleBtn, &QPushButton::clicked, this, &MonitorWindow::onToggleRule);
+    connect(m_ruleTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
+        if (item->column() != 0)
+            return;
+        const QString id = item->data(Qt::UserRole).toString();
+        m_rules->setEnabled(id, item->checkState() == Qt::Checked);
+    });
+
+    m_tabs->addTab(page, QStringLiteral("场景联动"));
+    refreshRuleTable();
+}
+
+void MonitorWindow::refreshRuleTable()
+{
+    if (!m_ruleTable)
+        return;
+    const QVector<AutomationRule>& rules = m_rules->rules();
+    m_ruleTable->blockSignals(true);
+    m_ruleTable->setRowCount(rules.size());
+    int enabled = 0;
+    for (int i = 0; i < rules.size(); ++i) {
+        const AutomationRule& r = rules.at(i);
+        auto* check = new QTableWidgetItem;
+        check->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+        check->setCheckState(r.enabled ? Qt::Checked : Qt::Unchecked);
+        check->setData(Qt::UserRole, r.id);
+        m_ruleTable->setItem(i, 0, check);
+
+        QStringList conds;
+        for (const RuleCondition& c : r.conditions) {
+            conds << QStringLiteral("%1 %2 %3 %4")
+                         .arg(deviceLabel(c.deviceId), RulesEngine::metricLabel(c.metric), c.op)
+                         .arg(c.value);
+        }
+        QStringList acts;
+        for (const RuleAction& a : r.actions) {
+            QString kind;
+            if (a.command == QLatin1String("switch"))
+                kind = a.params.value(QStringLiteral("on")).toInt() != 0 ? QStringLiteral("开机")
+                                                                        : QStringLiteral("关机");
+            else if (a.command == QLatin1String("set_lock"))
+                kind = a.params.value(QStringLiteral("locked")).toInt() != 0 ? QStringLiteral("上锁")
+                                                                             : QStringLiteral("开锁");
+            else
+                kind = QStringLiteral("设定 %1")
+                           .arg(a.params.value(QStringLiteral("value")).toDouble());
+            acts << QStringLiteral("%1 %2").arg(deviceLabel(a.deviceId), kind);
+        }
+
+        auto* nameItem = new QTableWidgetItem(r.name);
+        nameItem->setData(Qt::UserRole, r.id);
+        nameItem->setToolTip(QStringLiteral("条件：%1\n动作：%2")
+                                 .arg(conds.join(QStringLiteral(" 且 ")),
+                                      acts.join(QStringLiteral("；"))));
+        m_ruleTable->setItem(i, 1, nameItem);
+        m_ruleTable->setItem(i, 2, new QTableWidgetItem(conds.join(QStringLiteral(" 且 "))));
+        m_ruleTable->setItem(i, 3, new QTableWidgetItem(acts.join(QStringLiteral("；"))));
+        m_ruleTable->setItem(i, 4,
+                             new QTableWidgetItem(QStringLiteral("%1 秒").arg(r.cooldownSec)));
+        const QString fired = r.lastFireTs > 0
+                                  ? QDateTime::fromMSecsSinceEpoch(r.lastFireTs)
+                                        .toString(QStringLiteral("HH:mm:ss"))
+                                  : QStringLiteral("未触发");
+        m_ruleTable->setItem(i, 5, new QTableWidgetItem(fired));
+        if (r.enabled)
+            ++enabled;
+    }
+    m_ruleTable->blockSignals(false);
+    m_ruleTable->resizeRowsToContents();
+    m_ruleStat->setText(QStringLiteral("规则 %1 条 · 启用 %2 条 · %3")
+                            .arg(rules.size())
+                            .arg(enabled)
+                            .arg(m_rules->storagePath()));
+}
+
+void MonitorWindow::onToggleRule()
+{
+    const int row = m_ruleTable ? m_ruleTable->currentRow() : -1;
+    if (row < 0)
+        return;
+    QTableWidgetItem* item = m_ruleTable->item(row, 0);
+    if (!item)
+        return;
+    m_rules->setEnabled(item->data(Qt::UserRole).toString(),
+                        item->checkState() != Qt::Checked);
+}
+
+void MonitorWindow::onDeleteRule()
+{
+    const int row = m_ruleTable ? m_ruleTable->currentRow() : -1;
+    if (row < 0 || row >= m_rules->rules().size()) {
+        QMessageBox::information(this, QStringLiteral("场景联动"),
+                                 QStringLiteral("先在上表选中要删除的规则"));
+        return;
+    }
+    const AutomationRule& rule = m_rules->rules().at(row);
+    if (QMessageBox::question(this, QStringLiteral("删除规则"),
+                              QStringLiteral("确定删除「%1」？").arg(rule.name))
+        != QMessageBox::Yes)
+        return;
+    m_rules->removeRule(rule.id);
+}
+
+void MonitorWindow::onNewRule()
+{
+    if (m_deviceModel->rowCount() == 0) {
+        QMessageBox::information(this, QStringLiteral("新建规则"),
+                                 QStringLiteral("先连接设备模拟器，有了设备才能配条件和动作"));
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("新建场景联动规则"));
+    auto* form = new QFormLayout(&dlg);
+
+    auto* nameEdit = new QLineEdit(QStringLiteral("我的规则"));
+    form->addRow(QStringLiteral("规则名"), nameEdit);
+
+    auto* condDev = new QComboBox;
+    auto* actDev = new QComboBox;
+    for (int i = 0; i < m_deviceModel->rowCount(); ++i) {
+        const DeviceRow* r = m_deviceModel->rowAt(i);
+        if (!r)
+            continue;
+        const QString text = QStringLiteral("%1（%2 · %3）").arg(r->name, r->id, r->room);
+        condDev->addItem(text, r->id);
+        actDev->addItem(text, r->id);
+    }
+    form->addRow(QStringLiteral("条件设备"), condDev);
+
+    auto* condMetric = new QComboBox;
+    auto* condOp = new QComboBox;
+    condOp->addItems({QStringLiteral(">"), QStringLiteral(">="), QStringLiteral("<"),
+                      QStringLiteral("<="), QStringLiteral("==")});
+    auto* condValue = new QDoubleSpinBox;
+    condValue->setRange(-100000, 100000);
+    condValue->setDecimals(1);
+    condValue->setValue(28);
+    form->addRow(QStringLiteral("指标"), condMetric);
+    form->addRow(QStringLiteral("比较"), condOp);
+    form->addRow(QStringLiteral("阈值"), condValue);
+
+    auto* actKind = new QComboBox;
+    auto* actValue = new QDoubleSpinBox;
+    actValue->setRange(-100000, 100000);
+    actValue->setDecimals(1);
+    actValue->setValue(24);
+    form->addRow(QStringLiteral("动作设备"), actDev);
+    form->addRow(QStringLiteral("动作"), actKind);
+    form->addRow(QStringLiteral("设定值"), actValue);
+
+    auto* cooldown = new QSpinBox;
+    cooldown->setRange(0, 3600);
+    cooldown->setValue(120);
+    cooldown->setSuffix(QStringLiteral(" 秒"));
+    form->addRow(QStringLiteral("冷却"), cooldown);
+
+    const QString condType = [&]() {
+        const int row = m_deviceModel->rowOf(condDev->currentData().toString());
+        return row >= 0 ? m_deviceModel->rowAt(row)->devType : QString();
+    }();
+
+    auto refreshMetrics = [&](const QString& devType) {
+        condMetric->clear();
+        for (const QString& m : metricsFor(devType))
+            condMetric->addItem(RulesEngine::metricLabel(m), m);
+    };
+    refreshMetrics(condType);
+
+    auto refreshActions = [&](const QString& devType) {
+        actKind->clear();
+        const sh::DeviceSpec* spec = sh::specOf(devType);
+        if (spec && spec->switchable) {
+            actKind->addItem(QStringLiteral("开机"), QStringLiteral("on"));
+            actKind->addItem(QStringLiteral("关机"), QStringLiteral("off"));
+        }
+        if (devType == QLatin1String("lock")) {
+            actKind->addItem(QStringLiteral("上锁"), QStringLiteral("lock"));
+            actKind->addItem(QStringLiteral("开锁"), QStringLiteral("unlock"));
+        }
+        if (spec && spec->adjustable) {
+            actKind->addItem(QStringLiteral("设定：%1").arg(spec->sliderLabel),
+                             QStringLiteral("value"));
+            actValue->setRange(spec->min, spec->max);
+            actValue->setValue(spec->base);
+        }
+        actValue->setEnabled(actKind->currentData().toString() == QLatin1String("value"));
+    };
+    refreshActions(actDev->currentData().toString());
+
+    connect(condDev, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [&, condDev](int) {
+                const int row = m_deviceModel->rowOf(condDev->currentData().toString());
+                refreshMetrics(row >= 0 ? m_deviceModel->rowAt(row)->devType : QString());
+            });
+    connect(actDev, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [&, actDev](int) {
+                refreshActions(actDev->currentData().toString());
+            });
+    connect(actKind, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [&, actKind](int) {
+                actValue->setEnabled(actKind->currentData().toString() == QLatin1String("value"));
+            });
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    dlg.setMinimumWidth(460);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+
+    const QString name = nameEdit->text().trimmed();
+    if (name.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("新建规则"), QStringLiteral("规则名不能为空"));
+        return;
+    }
+    if (condMetric->currentData().toString().isEmpty() || actKind->currentData().toString().isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("新建规则"),
+                             QStringLiteral("这台设备没有可用的指标或动作"));
+        return;
+    }
+
+    AutomationRule rule;
+    rule.name = name;
+    rule.cooldownSec = cooldown->value();
+    RuleCondition cond;
+    cond.deviceId = condDev->currentData().toString();
+    cond.metric = condMetric->currentData().toString();
+    cond.op = condOp->currentText();
+    cond.value = condValue->value();
+    rule.conditions.append(cond);
+
+    RuleAction act;
+    act.deviceId = actDev->currentData().toString();
+    const QString kind = actKind->currentData().toString();
+    if (kind == QLatin1String("on")) {
+        act.command = QStringLiteral("switch");
+        act.params = QJsonObject{{QStringLiteral("on"), 1}};
+    } else if (kind == QLatin1String("off")) {
+        act.command = QStringLiteral("switch");
+        act.params = QJsonObject{{QStringLiteral("on"), 0}};
+    } else if (kind == QLatin1String("lock") || kind == QLatin1String("unlock")) {
+        act.command = QStringLiteral("set_lock");
+        act.params = QJsonObject{{QStringLiteral("locked"), kind == QLatin1String("lock") ? 1 : 0}};
+    } else {
+        const sh::DeviceSpec* spec = sh::specOf(
+            m_deviceModel->rowAt(m_deviceModel->rowOf(act.deviceId))->devType);
+        act.command = spec ? spec->sliderCmd : QString();
+        act.params = QJsonObject{{QStringLiteral("value"), actValue->value()}};
+    }
+    rule.actions.append(act);
+    m_rules->addRule(rule);
+    statusBar()->showMessage(QStringLiteral("已新增规则「%1」").arg(name), 4000);
+}
+
+QVector<RuleSnapshot> MonitorWindow::ruleSnapshots() const
+{
+    QVector<RuleSnapshot> snaps;
+    for (int row = 0; row < m_deviceModel->rowCount(); ++row) {
+        const DeviceRow* r = m_deviceModel->rowAt(row);
+        if (!r)
+            continue;
+        RuleSnapshot s;
+        s.id = r->id;
+        s.devType = r->devType;
+        s.online = r->online;
+        s.state = r->state;
+        snaps.append(s);
+    }
+    return snaps;
+}
+
+void MonitorWindow::evaluateRules()
+{
+    if (!m_rules || !m_client->isConnected())
+        return;
+    QStringList fired;
+    QVector<RuleAction> actions;
+    if (m_rules->evaluate(ruleSnapshots(), &fired, &actions) <= 0)
+        return;
+
+    for (const QString& name : fired)
+        raiseEvent(QStringLiteral("-"), QStringLiteral("INFO"), QStringLiteral("联动"),
+                   QStringLiteral("规则「%1」条件成立").arg(name));
+    for (const RuleAction& act : actions) {
+        raiseEvent(act.deviceId, QStringLiteral("INFO"), QStringLiteral("联动"),
+                   QStringLiteral("自动下发 %1").arg(RulesEngine::actionText(act)));
+        sendControl(act.deviceId, act.command, act.params);
+    }
+    refreshRuleTable();
 }
 
 void MonitorWindow::onToggleConnect()
@@ -384,6 +757,8 @@ void MonitorWindow::onFrame(const sh::Msg& msg, const QString& raw)
             if (const DeviceRow* r = m_deviceModel->rowAt(m_deviceModel->rowOf(msg.deviceId)))
                 m_floorPlan->updateDevice(*r);
         }
+        // 每来一帧遥测就跑一遍规则，条件成立时自动下发动作
+        evaluateRules();
         appendFrameLog(QStringLiteral("↓"), msg, raw);
         break;
     }
