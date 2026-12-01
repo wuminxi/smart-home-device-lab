@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/protocol.h"
+#include "monitor/alarmwatcher.h"
 #include "monitor/rulesengine.h"
 
 #include <QHash>
@@ -47,6 +48,8 @@ public:
 
     // 演示/取证入口：直接弹出某台设备的状态卡片，等同在看板上点该设备
     void openDevicePopup(const QString& id) { showDevicePopup(id); }
+    // 演示/取证入口：弹窗弹出后自动抓一张 PNG（传空串则关闭该行为）
+    void setPopupShotPath(const QString& path) { m_popupShotPath = path; }
     // 演示/取证入口：切到指定页签，省去手动点击
     void showTab(int index) { if (m_tabs && index >= 0 && index < m_tabs->count()) m_tabs->setCurrentIndex(index); }
 
@@ -74,12 +77,16 @@ private slots:
 private:
     void buildUi();
     void buildRulePage();
+    void buildAlarmPage();
     void refreshRuleTable();
     void onNewRule();
     void onDeleteRule();
     void onToggleRule();
     void evaluateRules();
+    void evaluateAlarms();
+    void addAlarmRow(const AlarmHit& hit);
     QVector<RuleSnapshot> ruleSnapshots() const;
+    QVector<AlarmSample> alarmSamples() const;
     QStringList metricsFor(const QString& devType) const;
     QString deviceLabel(const QString& id) const;
     void appendFrameLog(const QString& arrow, const sh::Msg& msg, const QString& raw);
@@ -105,9 +112,15 @@ private:
     ChartWidget* m_chart = nullptr;
     FloorPlanWidget* m_floorPlan = nullptr;
     RulesEngine* m_rules = nullptr;
+    AlarmWatcher* m_alarms = nullptr;
 
     QTableWidget* m_ruleTable = nullptr;
     QLabel* m_ruleStat = nullptr;
+    QTableWidget* m_limitTable = nullptr;
+    QTableWidget* m_alarmTable = nullptr;
+    QLabel* m_alarmStat = nullptr;
+    int m_warnCount = 0;
+    int m_errorCount = 0;
 
     QLineEdit* m_hostEdit = nullptr;
     QSpinBox* m_portSpin = nullptr;
@@ -152,4 +165,5 @@ private:
     QFile* m_recordFile = nullptr;
     bool m_loadingDetail = false;
     bool m_detailHasDevice = false;
+    QString m_popupShotPath;
 };

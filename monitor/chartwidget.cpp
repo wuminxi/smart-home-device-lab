@@ -3,8 +3,12 @@
 #include "common/devicespec.h"
 #include "common/protocol.h"
 
+#include <QBrush>
+#include <QColor>
 #include <QDateTime>
+#include <QFont>
 #include <QPainter>
+#include <QPen>
 #include <QVBoxLayout>
 #include <QtCharts/QChart>
 #include <QtCharts/QChartView>
@@ -18,14 +22,25 @@ ChartWidget::ChartWidget(QWidget* parent) : QWidget(parent)
     m_chart->legend()->hide();
     m_chart->setAnimationOptions(QChart::NoAnimation);
     m_chart->setMargins(QMargins(4, 4, 4, 4));
+    // 曲线配色跟着暖色主题走，不要在米白面板上突然出现一块冷色图表
+    m_chart->setBackgroundVisible(false);
+    QFont titleFont(QStringLiteral("Microsoft YaHei"), 10);
+    titleFont.setBold(true);
+    m_chart->setTitleFont(titleFont);
+    m_chart->setTitleBrush(QBrush(QColor(QStringLiteral("#7a6350"))));
 
     m_series = new QLineSeries;
     m_series->setName(QStringLiteral("value"));
+    QPen linePen(QColor(QStringLiteral("#d08c4a")));
+    linePen.setWidthF(2.2);
+    m_series->setPen(linePen);
     m_chart->addSeries(m_series);
 
     m_axisX = new QDateTimeAxis;
     m_axisX->setFormat(QStringLiteral("HH:mm:ss"));
     m_axisX->setTickCount(5);
+    m_axisX->setLabelsColor(QColor(QStringLiteral("#8a6f56")));
+    m_axisX->setGridLineColor(QColor(QStringLiteral("#f2e6d5")));
     m_chart->addAxis(m_axisX, Qt::AlignBottom);
     m_series->attachAxis(m_axisX);
 
@@ -33,6 +48,8 @@ ChartWidget::ChartWidget(QWidget* parent) : QWidget(parent)
     m_axisY->setRange(0, 100);
     m_axisY->setLabelFormat(QStringLiteral("%.0f"));
     m_axisY->setTickCount(6);
+    m_axisY->setLabelsColor(QColor(QStringLiteral("#8a6f56")));
+    m_axisY->setGridLineColor(QColor(QStringLiteral("#f2e6d5")));
     m_chart->addAxis(m_axisY, Qt::AlignLeft);
     m_series->attachAxis(m_axisY);
 

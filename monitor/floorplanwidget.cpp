@@ -9,6 +9,7 @@
 #include <QFontMetrics>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPixmap>
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <algorithm>
@@ -70,22 +71,22 @@ public:
     {
         painter->setRenderHint(QPainter::Antialiasing, true);
 
-        QColor fill(QStringLiteral("#ffffff"));
-        QColor border(QStringLiteral("#90a4ae"));
+        QColor fill(QStringLiteral("#fffdf8"));
+        QColor border(QStringLiteral("#ddcdb6"));
         Qt::PenStyle style = Qt::SolidLine;
 
         if (!m_dev.online) {
-            fill = QColor(QStringLiteral("#f1f3f4"));
-            border = QColor(QStringLiteral("#bdc1c6"));
+            fill = QColor(QStringLiteral("#f3ede4"));
+            border = QColor(QStringLiteral("#cfc3b2"));
             style = Qt::DashLine;
         } else if (m_dev.on) {
-            fill = QColor(QStringLiteral("#e8f0fe"));
-            border = QColor(QStringLiteral("#1a73e8"));
+            fill = QColor(QStringLiteral("#fff1de"));
+            border = QColor(QStringLiteral("#d98e4a"));
         }
 
         QPen pen(border, m_selected ? 2.0 : 1.0, style);
         if (m_selected)
-            pen.setColor(QColor(QStringLiteral("#ff7043")));
+            pen.setColor(QColor(QStringLiteral("#c25b3a")));
         painter->setPen(pen);
         painter->setBrush(fill);
         painter->drawRoundedRect(QRectF(1, 1, m_w - 2, m_h - 2), 8, 8);
@@ -93,16 +94,16 @@ public:
         QFont nameFont(QStringLiteral("Microsoft YaHei"), 9);
         nameFont.setBold(true);
         painter->setFont(nameFont);
-        painter->setPen(QColor(m_dev.online ? QStringLiteral("#202124")
-                                            : QStringLiteral("#9aa0a6")));
+        painter->setPen(QColor(m_dev.online ? QStringLiteral("#4a3728")
+                                            : QStringLiteral("#a89b8c")));
         const QString name = QFontMetrics(nameFont).elidedText(m_dev.name, Qt::ElideRight,
                                                                int(m_w - 20));
         painter->drawText(QRectF(7, 4, m_w - 20, 18), Qt::AlignLeft | Qt::AlignVCenter, name);
 
         QFont valueFont(QStringLiteral("Microsoft YaHei"), 8);
         painter->setFont(valueFont);
-        painter->setPen(QColor(m_dev.online ? QStringLiteral("#5f6368")
-                                            : QStringLiteral("#b0b7bd")));
+        painter->setPen(QColor(m_dev.online ? QStringLiteral("#7a6350")
+                                            : QStringLiteral("#b6aa9b")));
         const QString value = m_dev.online ? m_dev.valueText : QStringLiteral("离线");
         const QString shown = QFontMetrics(valueFont).elidedText(value, Qt::ElideRight,
                                                                 int(m_w - 24));
@@ -110,8 +111,8 @@ public:
                           Qt::AlignLeft | Qt::AlignVCenter, shown);
 
         painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(m_dev.online ? QStringLiteral("#34a853")
-                                             : QStringLiteral("#dadce0")));
+        painter->setBrush(QColor(m_dev.online ? QStringLiteral("#7fb08a")
+                                             : QStringLiteral("#ded2c2")));
         painter->drawEllipse(QPointF(m_w - 9, 11), 3.0, 3.0);
     }
 
@@ -147,7 +148,12 @@ FloorPlanWidget::FloorPlanWidget(QWidget* parent)
     setScene(m_scene);
     setRenderHint(QPainter::Antialiasing, true);
     setRenderHint(QPainter::TextAntialiasing, true);
-    setBackgroundBrush(QColor(QStringLiteral("#ffffff")));
+    // 用暖色纸纹铺底，和整台程序的米白主题一致；资源缺失就退回纯色
+    const QPixmap texture(QStringLiteral(":/ui/paper.jpg"));
+    if (texture.isNull())
+        setBackgroundBrush(QColor(QStringLiteral("#fbf7f1")));
+    else
+        setBackgroundBrush(QBrush(texture));
     setFrameShape(QFrame::NoFrame);
     setDragMode(QGraphicsView::ScrollHandDrag);
 }
@@ -260,8 +266,8 @@ void FloorPlanWidget::rebuildRoomLayout(const QVector<PlanDevice>& devices)
                 ++online;
         }
 
-        auto* roomItem = m_scene->addRect(spec.rect, QPen(QColor(QStringLiteral("#d7dde5")), 1.0),
-                                          QBrush(QColor(QStringLiteral("#f8fafc"))));
+        auto* roomItem = m_scene->addRect(spec.rect, QPen(QColor(QStringLiteral("#ecdcc6")), 1.0),
+                                          QBrush(QColor(QStringLiteral("#fffaf2"))));
         roomItem->setZValue(-1);
 
         QFont roomFont(QStringLiteral("Microsoft YaHei"), 10);
@@ -269,7 +275,7 @@ void FloorPlanWidget::rebuildRoomLayout(const QVector<PlanDevice>& devices)
         auto* label = m_scene->addSimpleText(
             QStringLiteral("%1 · %2 台 / 在线 %3").arg(roomName).arg(list.size()).arg(online),
             roomFont);
-        label->setBrush(QColor(QStringLiteral("#4a5568")));
+        label->setBrush(QColor(QStringLiteral("#8a6f56")));
         label->setPos(spec.rect.x() + 10, spec.rect.y() + 6);
         label->setZValue(0);
 

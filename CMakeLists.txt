@@ -12,9 +12,10 @@ add_library(shcommon STATIC
     common/devicespec.h common/devicespec.cpp
     common/framer.h     common/framer.cpp
     common/applog.h     common/applog.cpp
+    common/theme.h      common/theme.cpp
 )
 target_include_directories(shcommon PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(shcommon PUBLIC Qt6::Core Qt6::Network)
+target_link_libraries(shcommon PUBLIC Qt6::Core Qt6::Network Qt6::Widgets)
 
 qt_add_executable(sim WIN32
     sim/main.cpp
@@ -24,6 +25,8 @@ qt_add_executable(sim WIN32
     sim/simwindow.h      sim/simwindow.cpp
 )
 target_link_libraries(sim PRIVATE shcommon Qt6::Widgets Qt6::Network)
+set_source_files_properties(assets/ui/paper.jpg PROPERTIES QT_RESOURCE_ALIAS paper.jpg)
+qt_add_resources(sim "sim_ui_assets" PREFIX "/ui" FILES assets/ui/paper.jpg)
 
 qt_add_executable(monitor WIN32
     monitor/main.cpp
@@ -34,9 +37,11 @@ qt_add_executable(monitor WIN32
     monitor/chartwidget.h     monitor/chartwidget.cpp
     monitor/floorplanwidget.h monitor/floorplanwidget.cpp
     monitor/rulesengine.h     monitor/rulesengine.cpp
+    monitor/alarmwatcher.h    monitor/alarmwatcher.cpp
     monitor/monitorwindow.h   monitor/monitorwindow.cpp
 )
 target_link_libraries(monitor PRIVATE shcommon Qt6::Widgets Qt6::Network Qt6::Sql Qt6::Charts)
+qt_add_resources(monitor "monitor_ui_assets" PREFIX "/ui" FILES assets/ui/paper.jpg)
 
 enable_testing()
 add_executable(proto_test tests/proto_test.cpp)

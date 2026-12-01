@@ -64,6 +64,10 @@ MonitorWindow::MonitorWindow(MonitorClient* client, DbManager* db, QWidget* pare
     m_rules = new RulesEngine(this);
     m_rules->load();
 
+    // 阈值告警：默认区间按设备量程生成，用户改过的值从 alarms.json 覆盖
+    m_alarms = new AlarmWatcher(this);
+    m_alarms->load();
+
     buildUi();
 
     connect(m_client, &MonitorClient::connected, this, &MonitorWindow::onConnected);
@@ -91,6 +95,7 @@ void MonitorWindow::buildUi()
     resize(1280, 820);
 
     auto* central = new QWidget(this);
+    central->setObjectName(QStringLiteral("centralRoot"));
     auto* root = new QVBoxLayout(central);
 
     auto* top = new QHBoxLayout;
@@ -138,6 +143,7 @@ void MonitorWindow::buildUi()
     m_deviceTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_deviceTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_deviceTable->setSortingEnabled(true);
+    m_deviceTable->horizontalHeader()->setSortIndicatorShown(false);
     m_deviceTable->horizontalHeader()->setStretchLastSection(true);
     m_deviceTable->verticalHeader()->setVisible(false);
     m_deviceTable->setAlternatingRowColors(true);
@@ -162,10 +168,10 @@ void MonitorWindow::buildUi()
     m_floorPlan = new FloorPlanWidget;
     planLayout->addWidget(m_floorPlan, 1);
     auto* legend = new QLabel(
-        QStringLiteral("<span style='color:#1a73e8'>■</span> 在线 · 开机　"
-                       "<span style='color:#ffffff;background:#f1f3f4'>■</span> 在线 · 关机　"
-                       "<span style='color:#bdc1c6'>▨</span> 离线　"
-                       "<span style='color:#ff7043'>▮</span> 当前选中　"
+        QStringLiteral("<span style='color:#d98e4a'>■</span> 在线 · 开机　"
+                       "<span style='color:#ffffff;background:#fffdf8;border:1px solid #ddcdb6'>■</span> 在线 · 关机　"
+                       "<span style='color:#cfc3b2'>▨</span> 离线　"
+                       "<span style='color:#c25b3a'>▮</span> 当前选中　"
                        "（点卡片弹出设备状态，可直接打开详情页调节）"));
     legend->setTextFormat(Qt::RichText);
     planLayout->addWidget(legend);
@@ -223,6 +229,9 @@ void MonitorWindow::buildUi()
 
     // 场景联动：条件成立自动下发动作，规则可增删与启停
     buildRulePage();
+
+    // 阈值告警：分级别记录越界与接近边界
+    buildAlarmPage();
 
     // 通信日志
     m_logView = new QPlainTextEdit;
@@ -341,7 +350,7 @@ void MonitorWindow::buildRulePage()
     auto* bar = new QHBoxLayout;
     auto* hint = new QLabel(
         QStringLiteral("条件全部成立时自动下发动作；冷却期内同一规则不会重复触发，命中记录写在「事件与统计」"));
-    hint->setStyleSheet(QStringLiteral("color:#5f6368;"));
+    hint->setStyleSheet(QStringLiteral("color:#8a6f56;"));
     bar->addWidget(hint, 1);
     auto* addBtn = new QPushButton(QStringLiteral("新建规则"));
     auto* delBtn = new QPushButton(QStringLiteral("删除选中"));
@@ -666,6 +675,190 @@ void MonitorWindow::evaluateRules()
     refreshRuleTable();
 }
 
+void MonitorWindow::buildAlarmPage()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+
+    auto* bar = new QHBoxLayout;
+    auto* hint = new QLabel(
+        QStringLiteral("超出区间记 ERROR，进入两端余量带记 WARN；同一设备同一级别 5 分钟内只报一次"));
+    hint->setStyleSheet(QStringLiteral("color:#8a6f56;"));
+    bar->addWidget(hint, 1);
+    auto* clearBtn = new QPushButton(QStringLiteral("清空告警记录"));
+    auto* resetBtn = new QPushButton(QStringLiteral("重置阈值"));
+    bar->addWidget(clearBtn);
+    bar->addWidget(resetBtn);
+    layout->addLayout(bar);
+
+    layout->addWidget(new QLabel(QStringLiteral("告警区间（改完立即保存，可现场压窄区间验证分级效果）")));
+    m_limitTable = new QTableWidget(0, 4);
+    m_limitTable->setHorizontalHeaderLabels({QStringLiteral("类型"), QStringLiteral("下限"),
+                                             QStringLiteral("上限"), QStringLiteral("警告余量")});
+    m_limitTable->verticalHeader()->setVisible(false);
+    m_limitTable->setSelectionMode(QAbstractItemView::NoSelection);
+    m_limitTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_limitTable->horizontalHeader()->setStretchLastSection(true);
+    m_limitTable->setColumnWidth(0, 180);
+    m_limitTable->setColumnWidth(1, 110);
+    m_limitTable->setColumnWidth(2, 110);
+    m_limitTable->setMaximumHeight(260);
+    layout->addWidget(m_limitTable);
+
+    layout->addWidget(new QLabel(QStringLiteral("告警记录")));
+    m_alarmTable = new QTableWidget(0, 6);
+    m_alarmTable->setHorizontalHeaderLabels({QStringLiteral("时间"), QStringLiteral("级别"),
+                                             QStringLiteral("设备"), QStringLiteral("指标"),
+                                             QStringLiteral("当前值"), QStringLiteral("说明")});
+    m_alarmTable->verticalHeader()->setVisible(false);
+    m_alarmTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_alarmTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_alarmTable->setWordWrap(false);
+    m_alarmTable->horizontalHeader()->setStretchLastSection(true);
+    m_alarmTable->setColumnWidth(0, 80);
+    m_alarmTable->setColumnWidth(1, 70);
+    m_alarmTable->setColumnWidth(2, 250);
+    m_alarmTable->setColumnWidth(3, 90);
+    m_alarmTable->setColumnWidth(4, 90);
+    layout->addWidget(m_alarmTable, 1);
+
+    m_alarmStat = new QLabel(QStringLiteral("WARN 0 · ERROR 0"));
+    m_alarmStat->setStyleSheet(QStringLiteral("color:#5f6368;"));
+    layout->addWidget(m_alarmStat);
+
+    // 阈值表格：每类设备一行，下限/上限/余量都能直接改
+    const QVector<sh::DeviceSpec>& specs = sh::deviceSpecs();
+    m_limitTable->setRowCount(specs.size());
+    for (int i = 0; i < specs.size(); ++i) {
+        const sh::DeviceSpec& spec = specs.at(i);
+        auto* nameItem = new QTableWidgetItem(QStringLiteral("%1 %2").arg(spec.label, spec.type));
+        nameItem->setData(Qt::UserRole, spec.type);
+        m_limitTable->setItem(i, 0, nameItem);
+
+        const AlarmLimit limit = m_alarms->limitOf(spec.type);
+        auto* lowSpin = new QDoubleSpinBox;
+        lowSpin->setRange(-100000, 100000);
+        lowSpin->setDecimals(1);
+        lowSpin->setValue(limit.low);
+        auto* highSpin = new QDoubleSpinBox;
+        highSpin->setRange(-100000, 100000);
+        highSpin->setDecimals(1);
+        highSpin->setValue(limit.high);
+        auto* warnSpin = new QSpinBox;
+        warnSpin->setRange(0, 50);
+        warnSpin->setSuffix(QStringLiteral(" %"));
+        warnSpin->setValue(limit.warnPct);
+        m_limitTable->setCellWidget(i, 1, lowSpin);
+        m_limitTable->setCellWidget(i, 2, highSpin);
+        m_limitTable->setCellWidget(i, 3, warnSpin);
+
+        const QString type = spec.type;
+        auto apply = [this, type, lowSpin, highSpin, warnSpin]() {
+            m_alarms->setLimit(type, lowSpin->value(), highSpin->value(), warnSpin->value());
+            m_alarms->save();
+            m_alarms->clearSuppression(); // 区间改了，旧的抑制状态作废
+        };
+        connect(lowSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+                [apply](double) { apply(); });
+        connect(highSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+                [apply](double) { apply(); });
+        connect(warnSpin, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                [apply](int) { apply(); });
+    }
+
+    connect(clearBtn, &QPushButton::clicked, this, [this]() {
+        m_alarmTable->setRowCount(0);
+        m_warnCount = 0;
+        m_errorCount = 0;
+        m_alarmStat->setText(QStringLiteral("WARN 0 · ERROR 0"));
+    });
+    connect(resetBtn, &QPushButton::clicked, this, [this]() {
+        for (int row = 0; row < m_limitTable->rowCount(); ++row) {
+            const QString type = m_limitTable->item(row, 0)->data(Qt::UserRole).toString();
+            const sh::DeviceSpec* spec = sh::specOf(type);
+            if (!spec)
+                continue;
+            auto* low = qobject_cast<QDoubleSpinBox*>(m_limitTable->cellWidget(row, 1));
+            auto* high = qobject_cast<QDoubleSpinBox*>(m_limitTable->cellWidget(row, 2));
+            auto* warn = qobject_cast<QSpinBox*>(m_limitTable->cellWidget(row, 3));
+            if (low)
+                low->setValue(spec->min);
+            if (high)
+                high->setValue(spec->max);
+            if (warn)
+                warn->setValue(10);
+        }
+        m_alarms->clearSuppression();
+        statusBar()->showMessage(QStringLiteral("告警阈值已恢复为设备量程"), 4000);
+    });
+
+    m_tabs->addTab(page, QStringLiteral("告警中心"));
+}
+
+QVector<AlarmSample> MonitorWindow::alarmSamples() const
+{
+    QVector<AlarmSample> samples;
+    for (int row = 0; row < m_deviceModel->rowCount(); ++row) {
+        const DeviceRow* r = m_deviceModel->rowAt(row);
+        if (!r)
+            continue;
+        AlarmSample s;
+        s.id = r->id;
+        s.devType = r->devType;
+        s.online = r->online;
+        s.state = r->state;
+        samples.append(s);
+    }
+    return samples;
+}
+
+void MonitorWindow::addAlarmRow(const AlarmHit& hit)
+{
+    if (!m_alarmTable)
+        return;
+    while (m_alarmTable->rowCount() >= 200)
+        m_alarmTable->removeRow(m_alarmTable->rowCount() - 1);
+
+    const QString time = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss"));
+    const sh::DeviceSpec* spec = sh::specOf(hit.devType);
+    // 有滑块名的设备用滑块名（亮度/开度…），否则用指标的通用中文名（温度/TDS…）
+    const QString metric = spec && !spec->sliderLabel.isEmpty()
+                               ? spec->sliderLabel
+                               : RulesEngine::metricLabel(hit.metric);
+    const QString value = spec ? QString::number(hit.value, 'f', spec->decimals) + spec->unit
+                               : QString::number(hit.value);
+
+    m_alarmTable->insertRow(0);
+    const QStringList cells{time, hit.level, deviceLabel(hit.deviceId), metric, value, hit.detail};
+    const QColor bg = hit.level == QLatin1String("ERROR") ? QColor(0xfb, 0xdc, 0xd8)
+                                                          : QColor(0xff, 0xe9, 0xc7);
+    for (int col = 0; col < cells.size(); ++col) {
+        auto* item = new QTableWidgetItem(cells.at(col));
+        item->setBackground(bg);
+        m_alarmTable->setItem(0, col, item);
+    }
+    m_alarmTable->resizeRowsToContents();
+}
+
+void MonitorWindow::evaluateAlarms()
+{
+    QVector<AlarmHit> hits;
+    if (m_alarms->check(alarmSamples(), &hits) <= 0)
+        return;
+    for (const AlarmHit& hit : hits) {
+        // 告警同时写进事件页，和离线、超时、命令失败放在同一条时间线上看
+        raiseEvent(hit.deviceId, hit.level, QStringLiteral("阈值"), hit.detail);
+        addAlarmRow(hit);
+        if (hit.level == QLatin1String("ERROR"))
+            ++m_errorCount;
+        else
+            ++m_warnCount;
+    }
+    m_alarmStat->setText(QStringLiteral("WARN %1 · ERROR %2（记录上限 200 条）")
+                             .arg(m_warnCount)
+                             .arg(m_errorCount));
+}
+
 void MonitorWindow::onToggleConnect()
 {
     if (m_client->isConnected()) {
@@ -759,6 +952,8 @@ void MonitorWindow::onFrame(const sh::Msg& msg, const QString& raw)
         }
         // 每来一帧遥测就跑一遍规则，条件成立时自动下发动作
         evaluateRules();
+        // 同一帧再做一次阈值判定，越界/接近边界写告警
+        evaluateAlarms();
         appendFrameLog(QStringLiteral("↓"), msg, raw);
         break;
     }
@@ -945,6 +1140,14 @@ void MonitorWindow::showDevicePopup(const QString& id)
     QDialog dlg(this);
     dlg.setWindowTitle(QStringLiteral("设备状态 · %1").arg(row->name));
     auto* layout = new QVBoxLayout(&dlg);
+    if (!m_popupShotPath.isEmpty()) {
+        const QString shotPath = m_popupShotPath;
+        QTimer::singleShot(600, &dlg, [&dlg, shotPath]() {
+            const bool ok = dlg.grab().save(shotPath);
+            qInfo() << "popup shot:" << shotPath << (ok ? "ok" : "failed");
+            dlg.accept();
+        });
+    }
 
     auto* form = new QFormLayout;
     form->addRow(QStringLiteral("设备ID"), new QLabel(row->id));
@@ -953,8 +1156,8 @@ void MonitorWindow::showDevicePopup(const QString& id)
     form->addRow(QStringLiteral("所在房间"), new QLabel(row->room));
     auto* onlineLabel = new QLabel(row->online ? QStringLiteral("在线")
                                                : QStringLiteral("离线"));
-    onlineLabel->setStyleSheet(row->online ? QStringLiteral("color:#1a73e8;font-weight:600;")
-                                           : QStringLiteral("color:#9aa0a6;font-weight:600;"));
+    onlineLabel->setStyleSheet(row->online ? QStringLiteral("color:#c25b3a;font-weight:600;")
+                                           : QStringLiteral("color:#9c8d7c;font-weight:600;"));
     form->addRow(QStringLiteral("状态"), onlineLabel);
     form->addRow(QStringLiteral("最后上报"), new QLabel(timeOf(row->lastTs)));
     form->addRow(QStringLiteral("当前值"),
@@ -964,7 +1167,7 @@ void MonitorWindow::showDevicePopup(const QString& id)
 
     auto* hint = new QLabel(QStringLiteral("需要调节时点「打开详情」，在「详情与控制」页拖动滑块或开关设备。"));
     hint->setWordWrap(true);
-    hint->setStyleSheet(QStringLiteral("color:#5f6368;"));
+    hint->setStyleSheet(QStringLiteral("color:#8a6f56;"));
     layout->addWidget(hint);
 
     auto* btnRow = new QHBoxLayout;

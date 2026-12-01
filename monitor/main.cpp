@@ -1,4 +1,5 @@
 #include "common/applog.h"
+#include "common/theme.h"
 #include "monitor/dbmanager.h"
 #include "monitor/monitorclient.h"
 #include "monitor/monitorwindow.h"
@@ -14,6 +15,7 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("SmartHomeMonitor"));
     QApplication::setOrganizationName(QStringLiteral("DGUT-SE-2024"));
+    sh::applyWarmTheme(&app);
     sh::installFileLogger(QStringLiteral("monitor"));
 
     QCommandLineParser parser;
@@ -61,6 +63,8 @@ int main(int argc, char** argv)
 
     if (parser.isSet(popupOption)) {
         const QString id = parser.value(popupOption);
+        if (parser.isSet(shotOption))
+            window.setPopupShotPath(parser.value(shotOption));
         QTimer::singleShot(9000, &window, [&window, id]() { window.openDevicePopup(id); });
     }
 

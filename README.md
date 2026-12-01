@@ -100,6 +100,7 @@ cmake --build build
 | 遥测数据库 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\monitor.db` |
 | 报文录制文件 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\records\rec-*.jsonl` |
 | 场景联动规则 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\rules.json` |
+| 告警阈值 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\alarms.json` |
 | 运行日志 | `%APPDATA%\DGUT-SE-2024\SmartHomeXxx\logs\*.log` |
 
 ## 界面
@@ -116,7 +117,7 @@ cmake --build build
 
 - 十一块房间矩形（客厅、餐厅、厨房、玄关、主卧、主卫、阳台、次卧、次卧二、书房、其他）按真实家庭格局排布，设备按上报的 `room` 字段自动落进对应房间，房间标题显示"房间 · N 台 / 在线 M"；
 - 卡片在房间框内按列换行，列数与行高都按房间尺寸算，卡片不会越出所在房间；
-- 卡片配色即状态：在线开机淡蓝、在线关机白底、离线灰底虚线，右上角圆点绿=在线；
+- 卡片配色即状态：在线开机浅米色、在线关机奶白、离线灰底虚线，右上角圆点绿=在线，选中卡片描焦糖色边框；
 - 点卡片弹出该设备的状态卡片（ID / 名称 / 类型 / 房间 / 在线状态 / 最后上报 / 当前值 / 上报次数），可「打开详情」跳到控制页或「读取状态」下发 `get_state`；
 - 取证：`monitor.exe --demo-popup light-01` 启动后直接弹出指定设备的状态卡片（给报告截图用，等价于在看板上点这台设备）。
 
@@ -136,6 +137,27 @@ cmake --build build
 
 ![场景联动](docs/screenshots/rules.png)
 
+### 告警中心
+
+「告警中心」页签把"值超范围"从人眼盯表变成系统判定，并按严重程度分级：
+
+- 每类设备一条告警区间（下限 / 上限 / 警告余量），默认值直接取 `common/devicespec.cpp` 里的量程，表格里改完即落盘到 `alarms.json`；
+- 判定：超下限或超上限记 **ERROR**，落在两端"余量带"（默认 10%）内记 **WARN**，中间区间不报；
+- 设备关机（`power=0`）时跳过判定，避免空调关机后温度掉到 5℃ 被误报；
+- 同一设备同一级别 5 分钟内只报一次，且只允许 WARN 升级为 ERROR，不重复刷屏；
+- 告警记录按级别配色（WARN 浅橙、ERROR 浅红），同时写入「事件与统计」（`level=WARN/ERROR`、`kind=阈值`），可随 CSV 一起导出；
+- 记录上限 200 条，提供「清空告警记录」与「重置阈值」，页面底部实时显示 WARN / ERROR 计数。
+
+![告警中心](docs/screenshots/alarms.png)
+
+### 界面主题
+
+界面统一走暖色「纸感」风格，避免默认蓝白配色像后台管理系统：
+
+- `common/theme.cpp` 提供 `sh::warmStyleSheet()` 与 `sh::applyWarmTheme()`，两端启动时各调一次，QSS 覆盖主窗口、按钮（含 hover / pressed / checked / disabled）、输入框、页签、表格与表头、滚动条、滑块、状态栏、提示框、分割器与对话框；
+- 主窗口底图是 `assets/ui/paper.jpg`（512×512，约 22KB，编译进 Qt 资源 `:/ui/paper.jpg` 后平铺），内容区透明让纹理透出来；
+- 户型看板、曲线图、设备卡片同步换成同一套色板（焦糖 `#c25b3a`、暖棕文字 `#7a6350`、浅米 `#fcf7ef`），曲线不再用默认蓝。
+
 ## 测试
 
 ```powershell
@@ -151,8 +173,9 @@ python tools\smoke_client.py     # 需要先启动 sim.exe
 
 ## 已知限制
 
-- 设备配置不落盘，模拟器重启后回到 8 台示例设备；
+- 设备配置不落盘，模拟器重启后回到 37 台示例设备；
 - 录制能力只做"录"，回放作为后续计划；
+- 告警判定跑在监控端本地，不区分"已确认 / 未确认"，也没有邮件或系统通知出口；
 - 未实现 MQTT 与串口接入，通信方式固定为 TCP。
 
 ## 协议

@@ -80,6 +80,7 @@ SimWindow::SimWindow(DeviceManager* manager, SimServer* server, QWidget* parent)
 void SimWindow::buildUi()
 {
     auto* central = new QWidget(this);
+    central->setObjectName(QStringLiteral("centralRoot"));
     auto* root = new QVBoxLayout(central);
 
     // 顶部：端口与全局操作

@@ -1,4 +1,5 @@
 #include "common/applog.h"
+#include "common/theme.h"
 #include "sim/devicemanager.h"
 #include "sim/simserver.h"
 #include "sim/simwindow.h"
@@ -13,6 +14,7 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("SmartHomeSimulator"));
     QApplication::setOrganizationName(QStringLiteral("DGUT-SE-2024"));
+    sh::applyWarmTheme(&app);
     sh::installFileLogger(QStringLiteral("sim"));
 
     QCommandLineParser parser;
