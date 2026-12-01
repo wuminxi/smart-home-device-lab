@@ -29,6 +29,7 @@ SmartHomeDeviceLab/
 │   ├── dbmanager.*     SQLite 持久化与 CSV 导出
 │   ├── chartwidget.*   Qt Charts 实时曲线
 │   ├── floorplanwidget.* 户型看板（内置示意户型，卡片按房间落位）
+│   ├── rulesengine.*   场景联动规则引擎（条件→动作、冷却、JSON 持久化）
 │   └── monitorwindow.* 主界面
 ├── tests/proto_test.cpp  协议层单元测试（18 项断言）
 ├── tools/smoke_client.py 协议冒烟客户端
@@ -98,6 +99,7 @@ cmake --build build
 | --- | --- |
 | 遥测数据库 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\monitor.db` |
 | 报文录制文件 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\records\rec-*.jsonl` |
+| 场景联动规则 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\rules.json` |
 | 运行日志 | `%APPDATA%\DGUT-SE-2024\SmartHomeXxx\logs\*.log` |
 
 ## 界面
@@ -122,6 +124,17 @@ cmake --build build
 
 ![设备状态卡片](docs/screenshots/floorplan-popup.png)
 
+### 场景联动
+
+「场景联动」页签是一张规则表，把"设备状态"变成"自动动作"：
+
+- 一条规则 = 一个或几个条件（设备 + 指标 + 比较符 + 阈值）全部成立 → 下发一组动作；
+- 动作支持开机、关机、设定值（亮度/温度/风速/音量/进度…按设备能力生成）、上锁/开锁，走的还是同一条 `control` 通道与同一套超时重试；
+- 每条规则带冷却时间（默认 120 秒），冷却内不重复触发，避免传感器抖动导致命令刷屏；
+- 命中后写两条事件：`规则「X」条件成立` 与 `自动下发 <设备> <动作>`，在「事件与统计」里可查；
+- 规则表直接编辑启用状态，增删即时写回 `rules.json`；首次启动内置三条示例（主卧过热开空调、主卧过冷关空调、大门上锁关客厅主灯），连上就能看到"上锁 → 关灯"自动生效。
+
+![场景联动](docs/screenshots/rules.png)
 
 ## 测试
 
