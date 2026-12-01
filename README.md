@@ -28,6 +28,7 @@ SmartHomeDeviceLab/
 │   ├── eventmodel.*    异常事件 Model
 │   ├── dbmanager.*     SQLite 持久化与 CSV 导出
 │   ├── chartwidget.*   Qt Charts 实时曲线
+│   ├── floorplanwidget.* 户型看板（内置示意图 / 导入户型图 + 拖拽标点）
 │   └── monitorwindow.* 主界面
 ├── tests/proto_test.cpp  协议层单元测试（18 项断言）
 ├── tools/smoke_client.py 协议冒烟客户端
@@ -97,6 +98,7 @@ cmake --build build
 | --- | --- |
 | 遥测数据库 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\monitor.db` |
 | 报文录制文件 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\records\rec-*.jsonl` |
+| 户型看板布局 | `%APPDATA%\DGUT-SE-2024\SmartHomeMonitor\floorplan.json` |
 | 运行日志 | `%APPDATA%\DGUT-SE-2024\SmartHomeXxx\logs\*.log` |
 
 ## 界面
@@ -106,6 +108,27 @@ cmake --build build
 ![模拟器](docs/screenshots/sim-window.png)
 
 ![监控端](docs/screenshots/monitor-window.png)
+
+### 户型看板（两种模式）
+
+监控端第 0 个页签是"户型看板"，把设备和位置对上号，分两种模式：
+
+| 模式 | 用法 |
+| --- | --- |
+| 内置示意图 | 按房间矩形自动排布卡片，标题显示"房间 · N 台 / 在线 M"，零配置直接看全局 |
+| 我的户型图 | 点「导入 / 更换户型图」选自己家的平面图（PNG/JPG），设备卡片叠在图上，拖到实际位置即可"标点" |
+
+- 卡片配色即状态：在线开机淡蓝、在线关机白底、离线灰底虚线，右上角圆点绿=在线；
+- 拖动松手后位置写进 `floorplan.json`（归一化坐标），下次打开还在原处；新加设备按同一套网格自动补点，网格整体内缩半个卡片，卡片不会压到图外；
+- 点卡片弹出该设备的状态卡片（ID / 名称 / 类型 / 房间 / 在线状态 / 最后上报 / 当前值 / 上报次数），可「打开详情」跳到控制页或「读取状态」下发 `get_state`；
+- 取证：`monitor.exe --demo-popup light-01` 启动后直接弹出指定设备的状态卡片（给报告截图用，等价于在看板上点这台设备）。
+
+![内置示意图看板](docs/screenshots/floorplan.png)
+
+![自定义户型图看板](docs/screenshots/floorplan-custom.png)
+
+![设备状态卡片](docs/screenshots/floorplan-popup.png)
+
 
 ## 测试
 
