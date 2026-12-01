@@ -18,6 +18,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -144,33 +145,22 @@ void MonitorWindow::buildUi()
     auto* planLayout = new QVBoxLayout(planPage);
 
     auto* planBar = new QHBoxLayout;
-    planBar->addWidget(new QLabel(QStringLiteral("看板模式")));
-    auto* modeBox = new QComboBox;
-    modeBox->addItem(QStringLiteral("内置示意图（按房间排布）"));
-    modeBox->addItem(QStringLiteral("我的户型图（导入图后拖点）"));
-    planBar->addWidget(modeBox);
-    auto* importBtn = new QPushButton(QStringLiteral("导入 / 更换户型图"));
-    auto* arrangeBtn = new QPushButton(QStringLiteral("自动布点"));
-    auto* clearBtn = new QPushButton(QStringLiteral("清除背景"));
-    planBar->addWidget(importBtn);
-    planBar->addWidget(arrangeBtn);
-    planBar->addWidget(clearBtn);
-    planBar->addSpacing(12);
     auto* planHint = new QLabel(
-        QStringLiteral("选「我的户型图」导入自己家的平面图（PNG/JPG），再拖动设备卡片标点，位置自动保存"));
+        QStringLiteral("内置示意户型：设备按所在房间摆进对应房间，颜色和圆点表示开关与在线状态"));
     planHint->setStyleSheet(QStringLiteral("color:#5f6368;"));
-    planBar->addWidget(planHint, 1);
+    planBar->addWidget(planHint);
+    planBar->addStretch(1);
     planLayout->addLayout(planBar);
 
     m_floorPlan = new FloorPlanWidget;
     planLayout->addWidget(m_floorPlan, 1);
-    modeBox->setCurrentIndex(m_floorPlan->isCustomMode() ? 1 : 0);
     auto* legend = new QLabel(
         QStringLiteral("<span style='color:#1a73e8'>■</span> 在线 · 开机　"
                        "<span style='color:#ffffff;background:#f1f3f4'>■</span> 在线 · 关机　"
                        "<span style='color:#bdc1c6'>▨</span> 离线　"
                        "<span style='color:#ff7043'>▮</span> 当前选中　"
-                       "（点卡片弹出设备状态，可直接打开详情页调节）"));    legend->setTextFormat(Qt::RichText);
+                       "（点卡片弹出设备状态，可直接打开详情页调节）"));
+    legend->setTextFormat(Qt::RichText);
     planLayout->addWidget(legend);
     m_tabs->addTab(planPage, QStringLiteral("户型看板"));
 
@@ -302,43 +292,6 @@ void MonitorWindow::buildUi()
         // 平面图上点卡片 → 左侧表选中同一台设备，并弹出这台设备的状态卡片
         selectDeviceInTable(id);
         showDevicePopup(id);
-    });
-    connect(importBtn, &QPushButton::clicked, this, [this, modeBox]() {
-        const QString path = QFileDialog::getOpenFileName(
-            this, QStringLiteral("选择你家的户型图"),
-            QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-            QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp);;所有文件 (*.*)"));
-        if (path.isEmpty())
-            return;
-        if (!m_floorPlan->loadBackground(path)) {
-            QMessageBox::warning(this, QStringLiteral("户型图"),
-                                 QStringLiteral("这个文件打不开，换一张 PNG/JPG 图片试试"));
-            return;
-        }
-        modeBox->setCurrentIndex(1); // 导入后自动切到"我的户型图"
-    });
-    connect(modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this, modeBox](int index) {
-                if (index == 0) {
-                    m_floorPlan->setMode(false);
-                    return;
-                }
-                if (!m_floorPlan->hasBackground()) {
-                    const QString path = QFileDialog::getOpenFileName(
-                        this, QStringLiteral("选择你家的户型图"),
-                        QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-                        QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp);;所有文件 (*.*)"));
-                    if (path.isEmpty() || !m_floorPlan->loadBackground(path)) {
-                        modeBox->setCurrentIndex(0);
-                        return;
-                    }
-                }
-                m_floorPlan->setMode(true);
-            });
-    connect(arrangeBtn, &QPushButton::clicked, this, [this]() { m_floorPlan->autoArrange(); });
-    connect(clearBtn, &QPushButton::clicked, this, [this, modeBox]() {
-        m_floorPlan->clearBackground();
-        modeBox->setCurrentIndex(0);
     });
 }
 

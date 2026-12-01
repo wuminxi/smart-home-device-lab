@@ -2,23 +2,15 @@
 
 #include "monitor/devicemodel.h"
 
-#include <QDir>
-#include <QFile>
-#include <QFontMetrics>
 #include <QGraphicsItem>
-#include <QGraphicsPixmapItem>
-#include <QGraphicsRectItem>
 #include <QGraphicsScene>
 #include <QGraphicsSimpleTextItem>
-#include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
+#include <QFontMetrics>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPixmap>
 #include <QResizeEvent>
 #include <QShowEvent>
-#include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
 
@@ -48,8 +40,8 @@ const RoomSpec kRooms[] = {
 class DeviceChip : public QGraphicsItem
 {
 public:
-    DeviceChip(const PlanDevice& dev, qreal width, qreal height, bool compact)
-        : m_dev(dev), m_w(width), m_h(height), m_compact(compact)
+    DeviceChip(const PlanDevice& dev, qreal width, qreal height)
+        : m_dev(dev), m_w(width), m_h(height)
     {
         setAcceptHoverEvents(true);
         refreshToolTip();
@@ -98,32 +90,29 @@ public:
         painter->setBrush(fill);
         painter->drawRoundedRect(QRectF(1, 1, m_w - 2, m_h - 2), 8, 8);
 
-        QFont nameFont(QStringLiteral("Microsoft YaHei"), m_compact ? 8 : 9);
+        QFont nameFont(QStringLiteral("Microsoft YaHei"), 9);
         nameFont.setBold(true);
         painter->setFont(nameFont);
         painter->setPen(QColor(m_dev.online ? QStringLiteral("#202124")
                                             : QStringLiteral("#9aa0a6")));
-        const QRectF nameRect(7, m_compact ? 0 : 4, m_w - 20, m_compact ? m_h : 18);
         const QString name = QFontMetrics(nameFont).elidedText(m_dev.name, Qt::ElideRight,
-                                                               int(nameRect.width()));
-        painter->drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter, name);
+                                                               int(m_w - 20));
+        painter->drawText(QRectF(7, 4, m_w - 20, 18), Qt::AlignLeft | Qt::AlignVCenter, name);
 
-        if (!m_compact) {
-            QFont valueFont(QStringLiteral("Microsoft YaHei"), 8);
-            painter->setFont(valueFont);
-            painter->setPen(QColor(m_dev.online ? QStringLiteral("#5f6368")
-                                                : QStringLiteral("#b0b7bd")));
-            const QString value = m_dev.online ? m_dev.valueText : QStringLiteral("离线");
-            const QString shown = QFontMetrics(valueFont).elidedText(value, Qt::ElideRight,
-                                                                    int(m_w - 24));
-            painter->drawText(QRectF(7, m_h - 20, m_w - 24, 16),
-                              Qt::AlignLeft | Qt::AlignVCenter, shown);
-        }
+        QFont valueFont(QStringLiteral("Microsoft YaHei"), 8);
+        painter->setFont(valueFont);
+        painter->setPen(QColor(m_dev.online ? QStringLiteral("#5f6368")
+                                            : QStringLiteral("#b0b7bd")));
+        const QString value = m_dev.online ? m_dev.valueText : QStringLiteral("离线");
+        const QString shown = QFontMetrics(valueFont).elidedText(value, Qt::ElideRight,
+                                                                int(m_w - 24));
+        painter->drawText(QRectF(7, m_h - 20, m_w - 24, 16),
+                          Qt::AlignLeft | Qt::AlignVCenter, shown);
 
         painter->setPen(Qt::NoPen);
         painter->setBrush(QColor(m_dev.online ? QStringLiteral("#34a853")
                                              : QStringLiteral("#dadce0")));
-        painter->drawEllipse(QPointF(m_w - 9, m_compact ? m_h / 2.0 : 11), 3.0, 3.0);
+        painter->drawEllipse(QPointF(m_w - 9, 11), 3.0, 3.0);
     }
 
 private:
@@ -137,7 +126,6 @@ private:
     PlanDevice m_dev;
     qreal m_w;
     qreal m_h;
-    bool m_compact;
     bool m_selected = false;
 };
 
@@ -161,124 +149,7 @@ FloorPlanWidget::FloorPlanWidget(QWidget* parent)
     setRenderHint(QPainter::TextAntialiasing, true);
     setBackgroundBrush(QColor(QStringLiteral("#ffffff")));
     setFrameShape(QFrame::NoFrame);
-
-    loadSavedLayout();
-    m_bgItem = nullptr;
-    setDragMode(m_customMode ? QGraphicsView::NoDrag : QGraphicsView::ScrollHandDrag);
-}
-
-QString FloorPlanWidget::layoutFilePath() const
-{
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir().mkpath(dir);
-    return dir + QStringLiteral("/floorplan.json");
-}
-
-void FloorPlanWidget::loadSavedLayout()
-{
-    QFile f(layoutFilePath());
-    if (!f.open(QIODevice::ReadOnly))
-        return;
-    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
-    m_customMode = root.value(QStringLiteral("mode")).toInt() == 1 &&
-                   root.value(QStringLiteral("image")).toString().isEmpty() == false;
-    const QString image = root.value(QStringLiteral("image")).toString();
-    if (!image.isEmpty() && QFile::exists(image))
-        m_bgPath = image;
-
-    const QJsonObject points = root.value(QStringLiteral("points")).toObject();
-    for (auto it = points.begin(); it != points.end(); ++it) {
-        const QJsonArray arr = it.value().toArray();
-        if (arr.size() == 2)
-            m_points.insert(it.key(), QPointF(arr.at(0).toDouble(), arr.at(1).toDouble()));
-    }
-    m_manual = root.value(QStringLiteral("manual")).toBool() && !m_points.isEmpty();
-}
-
-void FloorPlanWidget::saveLayout()
-{
-    QJsonObject root;
-    root.insert(QStringLiteral("image"), m_bgPath);
-    root.insert(QStringLiteral("mode"), m_customMode ? 1 : 0);
-    root.insert(QStringLiteral("manual"), m_manual);
-    QJsonObject points;
-    if (m_manual) {
-        for (auto it = m_chips.begin(); it != m_chips.end(); ++it) {
-            QRectF rect = m_scene->sceneRect();
-            if (rect.width() <= 0 || rect.height() <= 0)
-                continue;
-            const QRectF chipRect = it.value()->boundingRect();
-            const QPointF center = it.value()->pos() + QPointF(chipRect.width() / 2,
-                                                              chipRect.height() / 2);
-            QJsonArray arr;
-            arr.append(center.x() / rect.width());
-            arr.append(center.y() / rect.height());
-            points.insert(it.key(), arr);
-        }
-    }
-    root.insert(QStringLiteral("points"), points);
-
-    QFile f(layoutFilePath());
-    if (f.open(QIODevice::WriteOnly))
-        f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-}
-
-bool FloorPlanWidget::loadBackground(const QString& path)
-{
-    QPixmap pix(path);
-    if (pix.isNull())
-        return false;
-
-    m_bgPath = path;
-    m_customMode = true;
-    m_points.clear();
-    m_manual = false;
-    if (m_model)
-        syncFromModel(m_model);
-    saveLayout();
-    return true;
-}
-
-void FloorPlanWidget::clearBackground()
-{
-    m_bgPath.clear();
-    m_points.clear();
-    m_manual = false;
-    m_customMode = false;
-    m_bgItem = nullptr;
-    if (m_model)
-        syncFromModel(m_model);
-    saveLayout();
     setDragMode(QGraphicsView::ScrollHandDrag);
-}
-
-void FloorPlanWidget::setMode(bool customMode)
-{
-    if (m_customMode == customMode)
-        return;
-    if (customMode && m_bgPath.isEmpty())
-        return; // 还没有导入过户型图，保持在示意图
-    m_customMode = customMode;
-    if (m_model)
-        syncFromModel(m_model);
-    saveLayout();
-}
-
-void FloorPlanWidget::refresh()
-{
-    if (m_model)
-        syncFromModel(m_model);
-}
-
-void FloorPlanWidget::autoArrange()
-{
-    m_points.clear();
-    m_manual = false;
-    // 强制重建：设备集合没变，光清点表不会触发重排
-    m_order.clear();
-    if (m_model)
-        syncFromModel(m_model);
-    saveLayout();
 }
 
 void FloorPlanWidget::syncFromModel(const DeviceTableModel* model)
@@ -303,9 +174,8 @@ void FloorPlanWidget::syncFromModel(const DeviceTableModel* model)
     }
     ids.sort();
 
-    // 设备集合变了（首次注册、断线重连、现场新增），或者切换了看板模式，才重建场景
-    const bool customNow = m_customMode && !m_bgPath.isEmpty();
-    if (ids != m_order || customNow != m_lastCustom) {
+    // 设备集合变了（首次注册、断线重连、现场新增）才重建场景，否则只刷新卡片状态
+    if (ids != m_order) {
         rebuild(devices);
         return;
     }
@@ -325,7 +195,6 @@ void FloorPlanWidget::updateDevice(const DeviceRow& row)
     dev.valueText = row.valueText;
 
     if (!m_chips.contains(dev.id)) {
-        // 这台设备还没画上去（刚注册进来），整张图按模型重建一次
         if (m_model)
             syncFromModel(m_model);
         return;
@@ -335,8 +204,7 @@ void FloorPlanWidget::updateDevice(const DeviceRow& row)
 
 void FloorPlanWidget::applyChipState(const PlanDevice& dev)
 {
-    auto* chip = dynamic_cast<DeviceChip*>(m_chips.value(dev.id, nullptr));
-    if (chip)
+    if (auto* chip = dynamic_cast<DeviceChip*>(m_chips.value(dev.id, nullptr)))
         chip->setDevice(dev);
 }
 
@@ -344,25 +212,15 @@ void FloorPlanWidget::rebuild(const QVector<PlanDevice>& devices)
 {
     m_scene->clear();
     m_chips.clear();
-    m_dragItem = nullptr;
     m_order.clear();
     for (const PlanDevice& dev : devices)
         m_order.append(dev.id);
     m_order.sort();
 
-    m_bgItem = nullptr;
-    m_lastCustom = m_customMode && !m_bgPath.isEmpty();
-    if (!m_lastCustom) {
-        setDragMode(QGraphicsView::ScrollHandDrag);
-        rebuildRoomLayout(devices);
-    } else {
-        setDragMode(QGraphicsView::NoDrag);
-        rebuildCustomLayout(devices);
-    }
+    rebuildRoomLayout(devices);
 
     if (!m_selected.isEmpty()) {
-        auto* chip = dynamic_cast<DeviceChip*>(m_chips.value(m_selected, nullptr));
-        if (chip)
+        if (auto* chip = dynamic_cast<DeviceChip*>(m_chips.value(m_selected, nullptr)))
             chip->setSelected(true);
     }
     fitAll();
@@ -422,70 +280,13 @@ void FloorPlanWidget::rebuildRoomLayout(const QVector<PlanDevice>& devices)
         for (int i = 0; i < list.size(); ++i) {
             const int col = i % cols;
             const int row = i / cols;
-            auto* chip = new DeviceChip(list.at(i), chipW, chipH, false);
+            auto* chip = new DeviceChip(list.at(i), chipW, chipH);
             chip->setPos(spec.rect.x() + 8 + col * (chipW + gap),
                          spec.rect.y() + 30 + row * (chipH + gap));
             chip->setZValue(1);
             m_scene->addItem(chip);
             m_chips.insert(list.at(i).id, chip);
         }
-    }
-}
-
-void FloorPlanWidget::rebuildCustomLayout(const QVector<PlanDevice>& devices)
-{
-    QPixmap pix(m_bgPath);
-    if (pix.isNull()) {
-        // 图没了（被移走或路径失效），退回内置户型，避免留一张空白画布
-        m_bgPath.clear();
-        m_customMode = false;
-        rebuildRoomLayout(devices);
-        return;
-    }
-
-    const QSizeF size = pix.size();
-    m_scene->setSceneRect(QRectF(0, 0, size.width(), size.height()));
-
-    m_bgItem = m_scene->addPixmap(pix);
-    m_bgItem->setPos(0, 0);
-    m_bgItem->setZValue(-1);
-
-    const qreal chipW = 116.0;
-    const qreal chipH = 34.0;
-
-    // 用户没手动标过位置时，旧坐标一律作废，重新按网格撒点，避免沿用上一版堆在中心的坐标
-    if (!m_manual)
-        m_points.clear();
-
-    // 没手动标过点的设备先按网格均匀撒点，用户再拖到准确位置；
-    // 手动标过之后，缺位置的（比如新加的设备）也按同一套网格补上。
-    // 网格整体内缩半个卡片，避免最外一圈卡片压到户型图边界外面
-    const qreal insetX = (chipW / 2 + 16) / qMax<qreal>(1.0, size.width());
-    const qreal insetY = (chipH / 2 + 16) / qMax<qreal>(1.0, size.height());
-    const int n = qMax(1, devices.size());
-    const int cols = int(std::ceil(std::sqrt(double(n))));
-    const int rows = int(std::ceil(double(n) / cols));
-    for (int i = 0; i < devices.size(); ++i) {
-        const PlanDevice& dev = devices.at(i);
-        if (m_points.contains(dev.id))
-            continue;
-        const int col = i % cols;
-        const int row = i / cols;
-        const qreal fx = (col + 0.5) / cols;
-        const qreal fy = (row + 0.5) / rows;
-        m_points.insert(dev.id,
-                        QPointF(insetX + fx * (1.0 - 2 * insetX),
-                                insetY + fy * (1.0 - 2 * insetY)));
-    }
-
-    for (const PlanDevice& dev : devices) {
-        const QPointF norm = m_points.value(dev.id, QPointF(0.5, 0.5));
-        auto* chip = new DeviceChip(dev, chipW, chipH, true);
-        chip->setPos(norm.x() * size.width() - chipW / 2,
-                     norm.y() * size.height() - chipH / 2);
-        chip->setZValue(1);
-        m_scene->addItem(chip);
-        m_chips.insert(dev.id, chip);
     }
 }
 
@@ -505,15 +306,6 @@ void FloorPlanWidget::setSelectedDevice(const QString& id)
 void FloorPlanWidget::mousePressEvent(QMouseEvent* event)
 {
     if (auto* chip = dynamic_cast<DeviceChip*>(itemAt(event->pos()))) {
-        if (m_customMode && !m_bgPath.isEmpty()) {
-            // 自定义户型图上：按下先记录起点，松开时再判断是"拖动标点"还是"点开状态"
-            m_dragItem = chip;
-            m_dragStartScene = mapToScene(event->pos());
-            m_dragStartPos = chip->pos();
-            m_dragMoved = false;
-            event->accept();
-            return;
-        }
         emit deviceClicked(chip->device().id);
         event->accept();
         return;
@@ -521,50 +313,10 @@ void FloorPlanWidget::mousePressEvent(QMouseEvent* event)
     QGraphicsView::mousePressEvent(event);
 }
 
-void FloorPlanWidget::mouseMoveEvent(QMouseEvent* event)
+void FloorPlanWidget::refresh()
 {
-    if (m_dragItem) {
-        const QPointF delta = mapToScene(event->pos()) - m_dragStartScene;
-        if (std::abs(delta.x()) > 3 || std::abs(delta.y()) > 3)
-            m_dragMoved = true;
-        const QRectF limit = m_scene->sceneRect();
-        const QRectF chipRect = m_dragItem->boundingRect();
-        const QPointF target = m_dragStartPos + delta;
-        m_dragItem->setPos(qBound(limit.left(), target.x(), limit.right() - chipRect.width()),
-                           qBound(limit.top(), target.y(), limit.bottom() - chipRect.height()));
-        event->accept();
-        return;
-    }
-    QGraphicsView::mouseMoveEvent(event);
-}
-
-void FloorPlanWidget::mouseReleaseEvent(QMouseEvent* event)
-{
-    if (m_dragItem) {
-        if (!m_dragMoved) {
-            if (auto* chip = dynamic_cast<DeviceChip*>(m_dragItem))
-                emit deviceClicked(chip->device().id);
-        } else {
-            // 拖完立刻落盘，下次打开还是这个位置
-            QRectF rect = m_scene->sceneRect();
-            const QRectF chipRect = m_dragItem->boundingRect();
-            const QPointF center = m_dragItem->pos() + QPointF(chipRect.width() / 2,
-                                                              chipRect.height() / 2);
-            if (rect.width() > 0 && rect.height() > 0) {
-                QString id = QStringLiteral("-");
-                if (auto* chip = dynamic_cast<DeviceChip*>(m_dragItem))
-                    id = chip->device().id;
-                m_points.insert(id, QPointF(center.x() / rect.width(),
-                                            center.y() / rect.height()));
-                m_manual = true; // 从这一刻起按用户标的位置排
-                saveLayout();
-            }
-        }
-        m_dragItem = nullptr;
-        event->accept();
-        return;
-    }
-    QGraphicsView::mouseReleaseEvent(event);
+    if (m_model)
+        syncFromModel(m_model);
 }
 
 void FloorPlanWidget::resizeEvent(QResizeEvent* event)
@@ -583,9 +335,7 @@ void FloorPlanWidget::fitAll()
 {
     if (m_scene->items().isEmpty())
         return;
-    // 留一点边距，避免贴着边框看不清
     QRectF rect = m_scene->sceneRect();
     rect.adjust(-6, -6, 6, 6);
     fitInView(rect, Qt::KeepAspectRatio);
-    m_fitted = true;
 }
