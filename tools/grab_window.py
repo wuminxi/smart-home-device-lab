@@ -53,12 +53,21 @@ def main():
         print("FAIL: 找不到窗口", title)
         return 1
 
-    # 先最大化再抓，避免窗口边缘露出桌面背景、也避开自定义阴影被裁掉
-    user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
-    user32.SetForegroundWindow(hwnd)
-    time.sleep(1.2)
+    # 主窗口先最大化再抓；弹窗这类小窗口保持原尺寸，否则会被拉满整屏
     rect = RECT()
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE：如果之前被最大化过，先还原
+    time.sleep(0.6)
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    small = (rect.right - rect.left) < user32.GetSystemMetrics(0) * 0.6
+    if small:
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(1.0)
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    else:
+        user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(1.2)
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
     box = (rect.left, rect.top, rect.right, rect.bottom)
     img = ImageGrab.grab(bbox=box, all_screens=True)
     img.save(out)

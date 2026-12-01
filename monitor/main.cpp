@@ -22,6 +22,12 @@ int main(int argc, char** argv)
                                   QStringLiteral("延时保存窗口截图到指定 PNG 路径（材料取证用）"),
                                   QStringLiteral("path"));
     parser.addOption(shotOption);
+
+    // 演示/取证用：启动后自动弹出某台设备的状态卡片（等价于在看板上点这台设备）
+    QCommandLineOption popupOption(QStringLiteral("demo-popup"),
+                                   QStringLiteral("启动后弹出指定设备的状态卡片（演示与截图用）"),
+                                   QStringLiteral("device_id"));
+    parser.addOption(popupOption);
     parser.process(app);
 
     DbManager db;
@@ -40,12 +46,16 @@ int main(int argc, char** argv)
     });
 
     // 取证模式：等链接建立、曲线有采样点之后再抓窗口，避免截到空表。
-    if (parser.isSet(shotOption)) {
-        const QString path = parser.value(shotOption);
+    if (parser.isSet(shotOption)) {        const QString path = parser.value(shotOption);
         QTimer::singleShot(8000, &window, [&window, path]() {
             const bool ok = window.grab().save(path);
             qInfo() << "shot:" << path << (ok ? "ok" : "failed");
         });
+    }
+
+    if (parser.isSet(popupOption)) {
+        const QString id = parser.value(popupOption);
+        QTimer::singleShot(9000, &window, [&window, id]() { window.openDevicePopup(id); });
     }
 
     return app.exec();

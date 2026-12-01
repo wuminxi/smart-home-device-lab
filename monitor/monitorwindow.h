@@ -23,6 +23,7 @@ class ChartWidget;
 class DbManager;
 class DeviceTableModel;
 class EventModel;
+class FloorPlanWidget;
 class MonitorClient;
 struct DeviceRow;
 
@@ -39,6 +40,9 @@ class MonitorWindow : public QMainWindow
 
 public:
     MonitorWindow(MonitorClient* client, DbManager* db, QWidget* parent = nullptr);
+
+    // 演示/取证入口：直接弹出某台设备的状态卡片，等同在看板上点该设备
+    void openDevicePopup(const QString& id) { showDevicePopup(id); }
 
 private slots:
     void onToggleConnect();
@@ -67,6 +71,8 @@ private:
     void appendPlainLog(const QString& text);
     void updateStats();
     void selectFirstIfNone();
+    void selectDeviceInTable(const QString& id);
+    void showDevicePopup(const QString& id);
     void refreshDetail(const DeviceRow& row);
     void sendControl(const QString& deviceId, const QString& command, const QJsonObject& params);
     void resolvePending(qint64 seq, int code, const QString& message);
@@ -82,6 +88,7 @@ private:
     QSortFilterProxyModel* m_proxy = nullptr;
     EventModel* m_eventModel = nullptr;
     ChartWidget* m_chart = nullptr;
+    FloorPlanWidget* m_floorPlan = nullptr;
 
     QLineEdit* m_hostEdit = nullptr;
     QSpinBox* m_portSpin = nullptr;

@@ -5,10 +5,13 @@
 #include "monitor/dbmanager.h"
 #include "monitor/devicemodel.h"
 #include "monitor/eventmodel.h"
+#include "monitor/floorplanwidget.h"
 #include "monitor/monitorclient.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDateTime>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -136,6 +139,41 @@ void MonitorWindow::buildUi()
     // 右：功能页签
     m_tabs = new QTabWidget;
 
+    // 户型看板放在第一个页签，连上就能直观看到"家里"哪些设备亮着
+    auto* planPage = new QWidget;
+    auto* planLayout = new QVBoxLayout(planPage);
+
+    auto* planBar = new QHBoxLayout;
+    planBar->addWidget(new QLabel(QStringLiteral("看板模式")));
+    auto* modeBox = new QComboBox;
+    modeBox->addItem(QStringLiteral("内置示意图（按房间排布）"));
+    modeBox->addItem(QStringLiteral("我的户型图（导入图后拖点）"));
+    planBar->addWidget(modeBox);
+    auto* importBtn = new QPushButton(QStringLiteral("导入 / 更换户型图"));
+    auto* arrangeBtn = new QPushButton(QStringLiteral("自动布点"));
+    auto* clearBtn = new QPushButton(QStringLiteral("清除背景"));
+    planBar->addWidget(importBtn);
+    planBar->addWidget(arrangeBtn);
+    planBar->addWidget(clearBtn);
+    planBar->addSpacing(12);
+    auto* planHint = new QLabel(
+        QStringLiteral("选「我的户型图」导入自己家的平面图（PNG/JPG），再拖动设备卡片标点，位置自动保存"));
+    planHint->setStyleSheet(QStringLiteral("color:#5f6368;"));
+    planBar->addWidget(planHint, 1);
+    planLayout->addLayout(planBar);
+
+    m_floorPlan = new FloorPlanWidget;
+    planLayout->addWidget(m_floorPlan, 1);
+    modeBox->setCurrentIndex(m_floorPlan->isCustomMode() ? 1 : 0);
+    auto* legend = new QLabel(
+        QStringLiteral("<span style='color:#1a73e8'>■</span> 在线 · 开机　"
+                       "<span style='color:#ffffff;background:#f1f3f4'>■</span> 在线 · 关机　"
+                       "<span style='color:#bdc1c6'>▨</span> 离线　"
+                       "<span style='color:#ff7043'>▮</span> 当前选中　"
+                       "（点卡片弹出设备状态，可直接打开详情页调节）"));    legend->setTextFormat(Qt::RichText);
+    planLayout->addWidget(legend);
+    m_tabs->addTab(planPage, QStringLiteral("户型看板"));
+
     auto* detail = new QWidget;
     auto* detailLayout = new QVBoxLayout(detail);
     auto* infoBox = new QFormLayout;
@@ -260,6 +298,48 @@ void MonitorWindow::buildUi()
     connect(m_readBtn, &QPushButton::clicked, this, &MonitorWindow::onReadState);
     connect(templateBtn, &QPushButton::clicked, this, &MonitorWindow::onInsertTemplate);
     connect(sendBtn, &QPushButton::clicked, this, &MonitorWindow::onSendManual);
+    connect(m_floorPlan, &FloorPlanWidget::deviceClicked, this, [this](const QString& id) {
+        // 平面图上点卡片 → 左侧表选中同一台设备，并弹出这台设备的状态卡片
+        selectDeviceInTable(id);
+        showDevicePopup(id);
+    });
+    connect(importBtn, &QPushButton::clicked, this, [this, modeBox]() {
+        const QString path = QFileDialog::getOpenFileName(
+            this, QStringLiteral("选择你家的户型图"),
+            QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+            QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp);;所有文件 (*.*)"));
+        if (path.isEmpty())
+            return;
+        if (!m_floorPlan->loadBackground(path)) {
+            QMessageBox::warning(this, QStringLiteral("户型图"),
+                                 QStringLiteral("这个文件打不开，换一张 PNG/JPG 图片试试"));
+            return;
+        }
+        modeBox->setCurrentIndex(1); // 导入后自动切到"我的户型图"
+    });
+    connect(modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this, modeBox](int index) {
+                if (index == 0) {
+                    m_floorPlan->setMode(false);
+                    return;
+                }
+                if (!m_floorPlan->hasBackground()) {
+                    const QString path = QFileDialog::getOpenFileName(
+                        this, QStringLiteral("选择你家的户型图"),
+                        QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+                        QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp);;所有文件 (*.*)"));
+                    if (path.isEmpty() || !m_floorPlan->loadBackground(path)) {
+                        modeBox->setCurrentIndex(0);
+                        return;
+                    }
+                }
+                m_floorPlan->setMode(true);
+            });
+    connect(arrangeBtn, &QPushButton::clicked, this, [this]() { m_floorPlan->autoArrange(); });
+    connect(clearBtn, &QPushButton::clicked, this, [this, modeBox]() {
+        m_floorPlan->clearBackground();
+        modeBox->setCurrentIndex(0);
+    });
 }
 
 void MonitorWindow::onToggleConnect()
@@ -296,6 +376,8 @@ void MonitorWindow::onDisconnected()
     if (offline > 0)
         raiseEvent(QStringLiteral("-"), QStringLiteral("WARN"), QStringLiteral("断线"),
                    QStringLiteral("%1 台设备转为离线").arg(offline));
+    if (m_floorPlan)
+        m_floorPlan->syncFromModel(m_deviceModel);
     updateStats();
 }
 
@@ -324,6 +406,8 @@ void MonitorWindow::onFrame(const sh::Msg& msg, const QString& raw)
                                 msg.payload.value(QStringLiteral("dev_type")).toString())));
         appendFrameLog(QStringLiteral("↓"), msg, raw);
         selectFirstIfNone();
+        if (m_floorPlan)
+            m_floorPlan->syncFromModel(m_deviceModel);
         break;
 
     case sh::MsgType::Telemetry: {
@@ -345,12 +429,20 @@ void MonitorWindow::onFrame(const sh::Msg& msg, const QString& raw)
                 m_lblOnline->setText(QStringLiteral("在线"));
             }
         }
+        if (m_floorPlan) {
+            if (const DeviceRow* r = m_deviceModel->rowAt(m_deviceModel->rowOf(msg.deviceId)))
+                m_floorPlan->updateDevice(*r);
+        }
         appendFrameLog(QStringLiteral("↓"), msg, raw);
         break;
     }
 
     case sh::MsgType::Heartbeat:
         m_deviceModel->markOnline(msg.deviceId, msg.ts);
+        if (m_floorPlan) {
+            if (const DeviceRow* r = m_deviceModel->rowAt(m_deviceModel->rowOf(msg.deviceId)))
+                m_floorPlan->updateDevice(*r);
+        }
         appendFrameLog(QStringLiteral("↓"), msg, raw);
         break;
 
@@ -366,6 +458,10 @@ void MonitorWindow::onFrame(const sh::Msg& msg, const QString& raw)
                                   .arg(msg.seq));
             if (const DeviceRow* r = m_deviceModel->rowAt(m_deviceModel->rowOf(msg.deviceId)))
                 m_lblValue->setText(r->valueText);
+        }
+        if (m_floorPlan) {
+            if (const DeviceRow* r = m_deviceModel->rowAt(m_deviceModel->rowOf(msg.deviceId)))
+                m_floorPlan->updateDevice(*r);
         }
         break;
     }
@@ -476,6 +572,8 @@ void MonitorWindow::onDeviceSelectionChanged()
             m_adjustBox->setVisible(false);
         m_onBtn->setVisible(false);
         m_offBtn->setVisible(false);
+        if (m_floorPlan)
+            m_floorPlan->setSelectedDevice(QString());
         return;
     }
     const DeviceRow* row = m_deviceModel->rowAt(m_deviceModel->rowOf(id));
@@ -486,6 +584,8 @@ void MonitorWindow::onDeviceSelectionChanged()
     refreshDetail(*row);
     m_chart->resetFor(id, row->devType);
     m_chart->setPoints(m_db->recentTelemetry(id, 120));
+    if (m_floorPlan)
+        m_floorPlan->setSelectedDevice(id);
 }
 
 void MonitorWindow::selectFirstIfNone()
@@ -496,6 +596,75 @@ void MonitorWindow::selectFirstIfNone()
     if (m_proxy->rowCount() <= 0)
         return;
     m_deviceTable->selectRow(0);
+}
+
+void MonitorWindow::selectDeviceInTable(const QString& id)
+{
+    for (int row = 0; row < m_proxy->rowCount(); ++row) {
+        const QModelIndex src = m_proxy->mapToSource(m_proxy->index(row, 0));
+        if (m_deviceModel->idAt(src.row()) == id) {
+            m_deviceTable->selectRow(row);
+            return;
+        }
+    }
+}
+
+void MonitorWindow::showDevicePopup(const QString& id)
+{
+    const int srcRow = m_deviceModel->rowOf(id);
+    const DeviceRow* row = srcRow >= 0 ? m_deviceModel->rowAt(srcRow) : nullptr;
+    if (!row)
+        return;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("设备状态 · %1").arg(row->name));
+    auto* layout = new QVBoxLayout(&dlg);
+
+    auto* form = new QFormLayout;
+    form->addRow(QStringLiteral("设备ID"), new QLabel(row->id));
+    form->addRow(QStringLiteral("名称"), new QLabel(row->name));
+    form->addRow(QStringLiteral("类型"), new QLabel(sh::devTypeName(row->devType)));
+    form->addRow(QStringLiteral("所在房间"), new QLabel(row->room));
+    auto* onlineLabel = new QLabel(row->online ? QStringLiteral("在线")
+                                               : QStringLiteral("离线"));
+    onlineLabel->setStyleSheet(row->online ? QStringLiteral("color:#1a73e8;font-weight:600;")
+                                           : QStringLiteral("color:#9aa0a6;font-weight:600;"));
+    form->addRow(QStringLiteral("状态"), onlineLabel);
+    form->addRow(QStringLiteral("最后上报"), new QLabel(timeOf(row->lastTs)));
+    form->addRow(QStringLiteral("当前值"),
+                 new QLabel(row->valueText.isEmpty() ? QStringLiteral("-") : row->valueText));
+    form->addRow(QStringLiteral("上报次数"), new QLabel(QString::number(row->reportCount)));
+    layout->addLayout(form);
+
+    auto* hint = new QLabel(QStringLiteral("需要调节时点「打开详情」，在「详情与控制」页拖动滑块或开关设备。"));
+    hint->setWordWrap(true);
+    hint->setStyleSheet(QStringLiteral("color:#5f6368;"));
+    layout->addWidget(hint);
+
+    auto* btnRow = new QHBoxLayout;
+    auto* openBtn = new QPushButton(QStringLiteral("打开详情"));
+    auto* readBtn = new QPushButton(QStringLiteral("读取状态"));
+    auto* closeBtn = new QPushButton(QStringLiteral("关闭"));
+    btnRow->addWidget(openBtn);
+    btnRow->addWidget(readBtn);
+    btnRow->addStretch(1);
+    btnRow->addWidget(closeBtn);
+    layout->addLayout(btnRow);
+
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    connect(openBtn, &QPushButton::clicked, &dlg, [&dlg]() { dlg.accept(); });
+    connect(readBtn, &QPushButton::clicked, this, [this, id, onlineLabel]() {
+        sendControl(id, QStringLiteral("get_state"), QJsonObject{});
+        onlineLabel->setText(QStringLiteral("已下发读取，等回应答"));
+    });
+    connect(&dlg, &QDialog::accepted, this, [this, id]() {
+        selectDeviceInTable(id);
+        // 「详情与控制」是第二个页签
+        if (m_tabs->count() > 1)
+            m_tabs->setCurrentIndex(1);
+    });
+
+    dlg.exec();
 }
 
 void MonitorWindow::refreshDetail(const DeviceRow& row)
@@ -645,6 +814,8 @@ void MonitorWindow::onWatchdog()
                            QStringLiteral("超过 10 秒未收到心跳或遥测"));
                 if (id == selectedDeviceId())
                     m_lblOnline->setText(QStringLiteral("离线"));
+                if (m_floorPlan)
+                    m_floorPlan->updateDevice(*r);
             }
         }
     }
