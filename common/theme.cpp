@@ -153,6 +153,18 @@ QSlider::handle:horizontal {
 QCheckBox {
     spacing: 6px;
 }
+QProgressBar {
+    background: #fbeee0;
+    border: 1px solid #e6d5bd;
+    border-radius: 8px;
+    height: 16px;
+    text-align: center;
+    color: #6e5642;
+}
+QProgressBar::chunk {
+    background: #d08c4a;
+    border-radius: 7px;
+}
 QStatusBar {
     background: #f7ead7;
     color: #6e5642;

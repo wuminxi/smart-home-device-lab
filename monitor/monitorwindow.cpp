@@ -1,6 +1,7 @@
 #include "monitor/monitorwindow.h"
 
 #include "common/devicespec.h"
+#include "monitor/batchdialog.h"
 #include "monitor/chartwidget.h"
 #include "monitor/dbmanager.h"
 #include "monitor/devicemodel.h"
@@ -25,6 +26,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSet>
 #include <QSlider>
 #include <QSortFilterProxyModel>
 #include <QSpinBox>
@@ -119,6 +121,10 @@ void MonitorWindow::buildUi()
 
     auto* exportBtn = new QPushButton(QStringLiteral("导出 CSV"));
     top->addWidget(exportBtn);
+
+    auto* batchBtn = new QPushButton(QStringLiteral("批量控制"));
+    top->addWidget(batchBtn);
+    connect(batchBtn, &QPushButton::clicked, this, [this]() { openBatchDialog(); });
 
     top->addSpacing(16);
     m_onlyCmdCheck = new QCheckBox(QStringLiteral("日志只看命令与应答"));
@@ -1028,6 +1034,15 @@ void MonitorWindow::resolvePending(qint64 seq, int code, const QString& message)
                    QStringLiteral("命令失败"),
                    QStringLiteral("%1：%2").arg(cmd.command, message));
     }
+
+    if (cmd.batch) {
+        if (code == 0)
+            ++m_batchOk;
+        else
+            ++m_batchFail;
+        ++m_batchDone;
+        updateBatchProgress();
+    }
 }
 
 void MonitorWindow::onFrameSent(const QString& raw)
@@ -1196,6 +1211,110 @@ void MonitorWindow::showDevicePopup(const QString& id)
     dlg.exec();
 }
 
+void MonitorWindow::openBatchDialog(bool demo, const QString& shotPath)
+{
+    QSet<QString> selectedIds;
+    if (m_deviceTable->selectionModel()) {
+        for (const QModelIndex& idx : m_deviceTable->selectionModel()->selectedRows(0))
+            selectedIds.insert(m_deviceModel->idAt(m_proxy->mapToSource(idx).row()));
+    }
+
+    QVector<BatchDialog::Item> items;
+    for (int r = 0; r < m_deviceModel->rowCount(); ++r) {
+        const DeviceRow* row = m_deviceModel->rowAt(r);
+        if (!row)
+            continue;
+        const sh::DeviceSpec* spec = sh::specOf(row->devType);
+        BatchDialog::Item it;
+        it.id = row->id;
+        it.name = row->name;
+        it.room = row->room;
+        it.typeText = sh::devTypeName(row->devType);
+        it.online = row->online;
+        it.switchable = spec ? spec->switchable : false;
+        it.selected = selectedIds.contains(row->id);
+        items.append(it);
+    }
+
+    auto* dlg = new BatchDialog(items, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    m_batchDlg = dlg;
+    connect(dlg, &BatchDialog::runBatch, this, &MonitorWindow::startBatch);
+    connect(dlg, &QDialog::finished, this, [this]() { m_batchDlg = nullptr; });
+
+    if (demo) {
+        dlg->show();
+        QTimer::singleShot(1200, dlg, [dlg]() { dlg->presetRoomScope(QStringLiteral("客厅")); });
+        QTimer::singleShot(2600, dlg, [dlg]() { dlg->triggerRun(); });
+        if (!shotPath.isEmpty()) {
+            QTimer::singleShot(8500, dlg, [dlg, shotPath]() {
+                const bool ok = dlg->grab().save(shotPath);
+                qInfo() << "batch shot:" << shotPath << (ok ? "ok" : "failed");
+            });
+        }
+    } else {
+        dlg->exec();
+    }
+}
+
+void MonitorWindow::startBatch(const QStringList& ids, bool on)
+{
+    if (!m_client->isConnected()) {
+        statusBar()->showMessage(QStringLiteral("未连接设备模拟器，批量命令未发送"), 4000);
+        return;
+    }
+
+    m_batchTotal = 0;
+    m_batchDone = 0;
+    m_batchOk = 0;
+    m_batchFail = 0;
+    m_batchTimeout = 0;
+    m_batchSkipped = 0;
+
+    m_batchSending = true;
+    for (const QString& id : ids) {
+        const int row = m_deviceModel->rowOf(id);
+        const DeviceRow* device = row >= 0 ? m_deviceModel->rowAt(row) : nullptr;
+        const sh::DeviceSpec* spec = device ? sh::specOf(device->devType) : nullptr;
+        if (!spec || !spec->switchable) {
+            ++m_batchSkipped;
+            continue;
+        }
+        sendControl(id, QStringLiteral("switch"), QJsonObject{{QStringLiteral("on"), on ? 1 : 0}});
+        ++m_batchTotal;
+    }
+    m_batchSending = false;
+
+    raiseEvent(QString(), QStringLiteral("INFO"), QStringLiteral("批量控制"),
+               QStringLiteral("按分组下发 %1 台统一%2，跳过 %3 台不可开关设备")
+                   .arg(m_batchTotal)
+                   .arg(on ? QStringLiteral("开机") : QStringLiteral("关机"))
+                   .arg(m_batchSkipped));
+
+    if (m_batchTotal == 0 && m_batchDlg)
+        m_batchDlg->setProgress(0, 0, 0, 0, 0, m_batchSkipped);
+    updateBatchProgress();
+}
+
+void MonitorWindow::updateBatchProgress()
+{
+    if (m_batchDlg)
+        m_batchDlg->setProgress(m_batchDone, m_batchTotal, m_batchOk, m_batchFail,
+                                m_batchTimeout, m_batchSkipped);
+    if (m_batchTotal > 0 && m_batchDone >= m_batchTotal) {
+        if (m_batchDlg)
+            m_batchDlg->setFinished();
+        statusBar()->showMessage(QStringLiteral("批量执行完成：成功 %1 · 失败 %2 · 超时 %3")
+                                     .arg(m_batchOk).arg(m_batchFail).arg(m_batchTimeout),
+                                 6000);
+        raiseEvent(QString(), m_batchFail + m_batchTimeout > 0 ? QStringLiteral("WARN")
+                                                              : QStringLiteral("INFO"),
+                   QStringLiteral("批量结果"),
+                   QStringLiteral("成功 %1 · 失败 %2 · 超时 %3 · 跳过 %4")
+                       .arg(m_batchOk).arg(m_batchFail).arg(m_batchTimeout).arg(m_batchSkipped));
+    }
+}
+
 void MonitorWindow::refreshDetail(const DeviceRow& row)
 {
     m_loadingDetail = true;
@@ -1305,6 +1424,7 @@ void MonitorWindow::sendControl(const QString& deviceId, const QString& command,
     pending.deviceId = deviceId;
     pending.command = command;
     pending.sentTs = now;
+    pending.batch = m_batchSending;
     m_pending.insert(seq, pending);
 
     m_client->sendMsg(sh::makeControl(deviceId, seq, now, command, params));
@@ -1321,6 +1441,11 @@ void MonitorWindow::sendControl(const QString& deviceId, const QString& command,
                             int(sh::ErrCode::Timeout), QStringLiteral("超时无应答"), -1);
         raiseEvent(cmd.deviceId, QStringLiteral("ERROR"), QStringLiteral("超时"),
                    QStringLiteral("命令 %1 3 秒内无应答").arg(cmd.command));
+        if (cmd.batch) {
+            ++m_batchTimeout;
+            ++m_batchDone;
+            updateBatchProgress();
+        }
         if (m_detailHasDevice)
             m_lblAck->setText(QStringLiteral("命令结果：超时无应答（seq=%1）").arg(seq));
         updateStats();

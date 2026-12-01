@@ -31,6 +31,11 @@ int main(int argc, char** argv)
                                    QStringLiteral("device_id"));
     parser.addOption(popupOption);
 
+    // 演示/取证用：启动后打开批量控制对话框，按「客厅」分组统一开机并截图
+    QCommandLineOption batchOption(QStringLiteral("demo-batch"),
+                                   QStringLiteral("启动后演示按房间批量开机（配合 --shot 抓结果）"));
+    parser.addOption(batchOption);
+
     // 演示/取证用：启动后切到指定页签（0 户型看板 / 2 场景联动 / 3 事件与统计 …）
     QCommandLineOption tabOption(QStringLiteral("tab"),
                                  QStringLiteral("启动后切到指定页签下标（演示与截图用）"),
@@ -71,6 +76,11 @@ int main(int argc, char** argv)
     if (parser.isSet(tabOption)) {
         const int index = parser.value(tabOption).toInt();
         QTimer::singleShot(3000, &window, [&window, index]() { window.showTab(index); });
+    }
+
+    if (parser.isSet(batchOption)) {
+        const QString path = parser.isSet(shotOption) ? parser.value(shotOption) : QString();
+        QTimer::singleShot(9000, &window, [&window, path]() { window.openBatchDialog(true, path); });
     }
 
     return app.exec();

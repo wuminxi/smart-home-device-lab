@@ -36,6 +36,7 @@ struct PendingCmd {
     QString deviceId;
     QString command;
     qint64 sentTs = 0;
+    bool batch = false;   // 由批量控制下发，应答/超时都要回填到批量进度
 };
 
 // 监控端主界面：设备列表、详情控制、通信日志、事件统计、手动报文。
@@ -50,6 +51,8 @@ public:
     void openDevicePopup(const QString& id) { showDevicePopup(id); }
     // 演示/取证入口：弹窗弹出后自动抓一张 PNG（传空串则关闭该行为）
     void setPopupShotPath(const QString& path) { m_popupShotPath = path; }
+    // 批量控制：按范围/房间/类型圈选设备后统一开关
+    void openBatchDialog(bool demo = false, const QString& shotPath = QString());
     // 演示/取证入口：切到指定页签，省去手动点击
     void showTab(int index) { if (m_tabs && index >= 0 && index < m_tabs->count()) m_tabs->setCurrentIndex(index); }
 
@@ -166,4 +169,16 @@ private:
     bool m_loadingDetail = false;
     bool m_detailHasDevice = false;
     QString m_popupShotPath;
+
+    // 批量控制状态：一条命令一个 pending，批量命令单独计数，最后回报成功/失败/超时
+    class BatchDialog* m_batchDlg = nullptr;
+    bool m_batchSending = false;
+    int m_batchTotal = 0;
+    int m_batchDone = 0;
+    int m_batchOk = 0;
+    int m_batchFail = 0;
+    int m_batchTimeout = 0;
+    int m_batchSkipped = 0;
+    void startBatch(const QStringList& ids, bool on);
+    void updateBatchProgress();
 };

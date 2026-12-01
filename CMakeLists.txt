@@ -38,6 +38,7 @@ qt_add_executable(monitor WIN32
     monitor/floorplanwidget.h monitor/floorplanwidget.cpp
     monitor/rulesengine.h     monitor/rulesengine.cpp
     monitor/alarmwatcher.h    monitor/alarmwatcher.cpp
+    monitor/batchdialog.h     monitor/batchdialog.cpp
     monitor/monitorwindow.h   monitor/monitorwindow.cpp
 )
 target_link_libraries(monitor PRIVATE shcommon Qt6::Widgets Qt6::Network Qt6::Sql Qt6::Charts)
