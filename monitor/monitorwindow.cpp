@@ -1,5 +1,6 @@
 #include "monitor/monitorwindow.h"
 
+#include "common/bannerwidget.h"
 #include "common/devicespec.h"
 #include "monitor/batchdialog.h"
 #include "monitor/chartwidget.h"
@@ -162,6 +163,7 @@ void MonitorWindow::buildUi()
     // 户型看板放在第一个页签，连上就能直观看到"家里"哪些设备亮着
     auto* planPage = new QWidget;
     auto* planLayout = new QVBoxLayout(planPage);
+    planLayout->addWidget(new sh::BannerWidget(QStringLiteral(":/ui/home-banner.jpg"), 76));
 
     auto* planBar = new QHBoxLayout;
     auto* planHint = new QLabel(
@@ -728,6 +730,30 @@ void MonitorWindow::buildAlarmPage()
     m_alarmTable->setColumnWidth(4, 90);
     layout->addWidget(m_alarmTable, 1);
 
+    // 没有告警时用一张打盹的猫代替空表格：既是空状态说明，也算装饰
+    auto* emptyBox = new QWidget;
+    auto* emptyRow = new QHBoxLayout(emptyBox);
+    auto* cat = new QLabel;
+    cat->setPixmap(QPixmap(QStringLiteral(":/ui/empty-cat.png"))
+                       .scaled(120, 120, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    emptyRow->addStretch(1);
+    emptyRow->addWidget(cat);
+    auto* emptyText = new QVBoxLayout;
+    auto* emptyTitle = new QLabel(QStringLiteral("暂无告警，家里一切安好"));
+    emptyTitle->setStyleSheet(QStringLiteral("color:#8a6f56;font-size:15px;font-weight:600;"));
+    auto* emptyHint = new QLabel(QStringLiteral("阈值内安静运行，猫咪正在窗边打盹"));
+    emptyHint->setStyleSheet(QStringLiteral("color:#a9977f;"));
+    emptyText->addStretch(1);
+    emptyText->addWidget(emptyTitle);
+    emptyText->addWidget(emptyHint);
+    emptyText->addStretch(1);
+    emptyRow->addLayout(emptyText);
+    emptyRow->addStretch(1);
+    layout->addWidget(emptyBox, 1);
+    m_alarmEmpty = emptyBox;
+    m_alarmTable->setVisible(false);
+    emptyBox->setVisible(true);
+
     m_alarmStat = new QLabel(QStringLiteral("WARN 0 · ERROR 0"));
     m_alarmStat->setStyleSheet(QStringLiteral("color:#5f6368;"));
     layout->addWidget(m_alarmStat);
@@ -777,6 +803,10 @@ void MonitorWindow::buildAlarmPage()
         m_warnCount = 0;
         m_errorCount = 0;
         m_alarmStat->setText(QStringLiteral("WARN 0 · ERROR 0"));
+        if (m_alarmEmpty) {
+            m_alarmTable->setVisible(false);
+            m_alarmEmpty->setVisible(true);
+        }
     });
     connect(resetBtn, &QPushButton::clicked, this, [this]() {
         for (int row = 0; row < m_limitTable->rowCount(); ++row) {
@@ -844,6 +874,10 @@ void MonitorWindow::addAlarmRow(const AlarmHit& hit)
         m_alarmTable->setItem(0, col, item);
     }
     m_alarmTable->resizeRowsToContents();
+    if (m_alarmEmpty) {
+        m_alarmEmpty->setVisible(false);
+        m_alarmTable->setVisible(true);
+    }
 }
 
 void MonitorWindow::evaluateAlarms()

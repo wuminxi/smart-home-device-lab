@@ -1,5 +1,6 @@
 #include "sim/simwindow.h"
 
+#include "common/bannerwidget.h"
 #include "sim/devicemanager.h"
 #include "sim/simdevice.h"
 #include "sim/simserver.h"
@@ -82,6 +83,7 @@ void SimWindow::buildUi()
     auto* central = new QWidget(this);
     central->setObjectName(QStringLiteral("centralRoot"));
     auto* root = new QVBoxLayout(central);
+    root->addWidget(new sh::BannerWidget(QStringLiteral(":/ui/home-banner.jpg"), 58));
 
     // 顶部：端口与全局操作
     auto* top = new QHBoxLayout;

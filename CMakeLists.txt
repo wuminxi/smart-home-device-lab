@@ -13,6 +13,7 @@ add_library(shcommon STATIC
     common/framer.h     common/framer.cpp
     common/applog.h     common/applog.cpp
     common/theme.h      common/theme.cpp
+    common/bannerwidget.h common/bannerwidget.cpp
 )
 target_include_directories(shcommon PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(shcommon PUBLIC Qt6::Core Qt6::Network Qt6::Widgets)
@@ -26,7 +27,9 @@ qt_add_executable(sim WIN32
 )
 target_link_libraries(sim PRIVATE shcommon Qt6::Widgets Qt6::Network)
 set_source_files_properties(assets/ui/paper.jpg PROPERTIES QT_RESOURCE_ALIAS paper.jpg)
-qt_add_resources(sim "sim_ui_assets" PREFIX "/ui" FILES assets/ui/paper.jpg)
+set_source_files_properties(assets/ui/home-banner.jpg PROPERTIES QT_RESOURCE_ALIAS home-banner.jpg)
+set_source_files_properties(assets/ui/empty-cat.png PROPERTIES QT_RESOURCE_ALIAS empty-cat.png)
+qt_add_resources(sim "sim_ui_assets" PREFIX "/ui" FILES assets/ui/paper.jpg assets/ui/home-banner.jpg)
 
 qt_add_executable(monitor WIN32
     monitor/main.cpp
@@ -42,7 +45,8 @@ qt_add_executable(monitor WIN32
     monitor/monitorwindow.h   monitor/monitorwindow.cpp
 )
 target_link_libraries(monitor PRIVATE shcommon Qt6::Widgets Qt6::Network Qt6::Sql Qt6::Charts)
-qt_add_resources(monitor "monitor_ui_assets" PREFIX "/ui" FILES assets/ui/paper.jpg)
+qt_add_resources(monitor "monitor_ui_assets" PREFIX "/ui"
+    FILES assets/ui/paper.jpg assets/ui/home-banner.jpg assets/ui/empty-cat.png)
 
 enable_testing()
 add_executable(proto_test tests/proto_test.cpp)

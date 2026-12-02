@@ -121,6 +121,7 @@ private:
     QLabel* m_ruleStat = nullptr;
     QTableWidget* m_limitTable = nullptr;
     QTableWidget* m_alarmTable = nullptr;
+    QWidget* m_alarmEmpty = nullptr;
     QLabel* m_alarmStat = nullptr;
     int m_warnCount = 0;
     int m_errorCount = 0;
